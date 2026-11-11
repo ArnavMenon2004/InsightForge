@@ -55,8 +55,8 @@ Write the polished body text for this section now.
 # ---------------------------------------------------------------------------
 # Student guide prompt
 # ---------------------------------------------------------------------------
-# Called once per section when audience == "Student".
-# Returns: StudentGuidance (structured output)
+# Called once per report when audience == "Student"; covers every section
+# in one request. Returns one guidance item per numbered section.
 # ---------------------------------------------------------------------------
 
 STUDENT_GUIDE_PROMPT = ChatPromptTemplate.from_messages(
@@ -65,18 +65,17 @@ STUDENT_GUIDE_PROMPT = ChatPromptTemplate.from_messages(
             "system",
             (
                 "You are a research mentor helping an undergraduate student. "
-                "Given a section title and summary, produce practical guidance "
-                "to help the student research this section further independently."
+                "You will receive the numbered sections of a research report, each with its summary. "
+                "For EVERY section, produce practical guidance that helps the student research that "
+                "section further independently: 2-4 specific search terms, the most useful source "
+                "types, and 2-3 related subtopics. Make each section's guidance specific to that "
+                "section's content, not to the report as a whole, and do not repeat the same search "
+                "terms across sections. Return one item per section, using the section's number."
             ),
         ),
         (
             "human",
-            (
-                "Section title: {section_title}\n\n"
-                "Section summary:\n{section_summary}\n\n"
-                "Produce a StudentGuidance object with specific search terms, "
-                "recommended source types, and related subtopics to explore."
-            ),
+            "Report topic: {topic}\n\nSections:\n\n{sections_text}",
         ),
     ]
 )

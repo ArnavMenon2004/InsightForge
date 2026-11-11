@@ -239,3 +239,26 @@ A full pipeline run on the free tier uses approximately:
 | **Total** | **19** | **~24,000** |
 
 Gemini's free tier (250K TPM, 500 RPD) comfortably supports ~38 full runs per day.
+## Added in v0.6.0 (no extra LLM calls)
+
+- **Academic search**: each section also gets up to 3 papers from OpenAlex (arXiv as a fallback), fetched before the section is written. Toggle: "Include academic papers". Works without a key; for a dedicated free budget add `OPENALEX_API_KEY` to `.env` (key from https://openalex.org/settings/api).
+- **Library**: type a library name in the sidebar to save every report to `research_library.db` and reopen or delete it later. The name separates users; it is not a password. The file is local, so a hosted deployment loses it on restart.
+- **Source Map**: interactive graph of sections and sources, with arrows where one retrieved paper cites another (from OpenAlex reference lists).
+- **Reference export**: BibTeX file of all sources (Sources tab). Authors, year and DOI appear only where the scholarly API supplied them.
+
+## Added in v0.7.0
+
+- **Evidence Consensus** (one LLM call per run): reads a short, relevance-picked excerpt of up to 24 sources and sorts them into supporting, contradicting or mixed on the report's central claim. Counts and the verdict label are computed in code.
+- **Ask** (one LLM call per question, 10 per report): follow-up questions answered only from the report and its sources. Passages are picked in code (BM25), so each prompt is about 1.2k tokens whatever the report's size. Answers cite source numbers.
+
+## Added in v0.8.0
+
+- **Request pacer**: every Gemini call waits for a slot so the app never sends more than `GEMINI_REQUESTS_PER_MINUTE` (14) in any 60 seconds.
+- **Student guidance in one call**: all sections are covered by a single request.
+- **Paper Table** (one LLM call per run): study design, sample size, key finding and limitation for each collected paper, read from a picked excerpt of its abstract. Titles, authors, years and links come from the scholarly API record. CSV download included.
+- **Claim Check** tab (one LLM call per claim, 10 per session): searches OpenAlex/arXiv for a typed claim and sorts the papers into supporting, contradicting or mentioning. Counts and verdict are computed in code; the excerpt each paper was judged on is shown.
+
+Gemini requests per run: `3 × sections + 8` (one more than before in every mode).
+- **Resume after a failure**: a run saves its plan and each finished research section in `.cache/research/`. Running the same topic, audience, depth and academic setting again within `RESUME_HOURS` (6) reuses them; the saved progress is deleted when a run finishes.
+- **Query fallback**: if the query-writing call fails twice, plain queries are built from the topic, section title and keywords so the section can still be researched.
+- **Paper Compare** tab (v0.9.0; one LLM call per comparison, 5 per session): upload 2-5 PDFs for a side-by-side table (objective, method, data, key finding, limitation) plus agreements, differences and open questions. Each paper is sent as its first page and its best-matching sentences, about 4k tokens for five papers. CSV download included.

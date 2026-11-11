@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import time
-from concurrent.futures import ThreadPoolExecutor
 
 from pydantic import BaseModel, Field
 
@@ -16,6 +15,18 @@ from prompts.writer import (
 from schemas.report import FinalReport
 from schemas.research import ResearchDocument, ResearchSection, StudentGuidance
 from schemas.result import AgentResult
+
+
+class _SectionGuidance(StudentGuidance):
+    """Guidance for one section, tagged with the section's number."""
+
+    section_number: int = Field(description="The number of the section this guidance is for.")
+
+
+class _GuidanceBatch(BaseModel):
+    """Structured output of the single student-guidance call."""
+
+    items: list[_SectionGuidance] = Field(description="One item for every section.")
 
 
 class _SectionDraft(BaseModel):
@@ -197,47 +208,56 @@ class WriterAgent(BaseAgent):
             },
         )
 
+    # Characters of each section summary sent for guidance: enough to make the
+    # guidance specific to the section while keeping the single prompt small.
+    GUIDE_SUMMARY_CHARS = 900
+
     def _generate_student_guidance(
         self,
         document: ResearchDocument,
-    ) -> dict[str, StudentGuidance]:
+    ) -> dict[str, StudentGuidance] | None:
         """
-        Produce a StudentGuidance block for every section.
+        Produce a StudentGuidance block for every section in ONE request.
 
         Returns:
-            Map of section title -> StudentGuidance.
+            Map of section title -> StudentGuidance, or None if the call
+            failed (guidance is optional; the report is still delivered).
         """
         self.logger.info(f"{self.name}: Generating student guidance.")
 
-        def _one(position: int, section: ResearchSection) -> StudentGuidance | None:
-            # Staggered start keeps SECTION_RATE_LIMIT_DELAY spacing between
-            # call starts while the calls themselves overlap.
-            if SECTION_RATE_LIMIT_DELAY > 0:
-                time.sleep(SECTION_RATE_LIMIT_DELAY * (position + 1))
-            try:
-                return self._run_gemini_chain(
-                    schema=StudentGuidance,
-                    prompt=STUDENT_GUIDE_PROMPT,
-                    inputs={
-                        "section_title": section.title,
-                        "section_summary": section.summary,
-                    },
-                )
-            except Exception:
-                # Guidance is optional; don't lose the whole report over one section.
-                self.logger.exception(
-                    f"{self.name}: Student guidance failed for '{section.title}'; skipping."
-                )
-                return None
+        if SECTION_RATE_LIMIT_DELAY > 0:
+            time.sleep(SECTION_RATE_LIMIT_DELAY)
 
-        with ThreadPoolExecutor(max_workers=len(document.sections) or 1) as pool:
-            results = list(pool.map(_one, range(len(document.sections)), document.sections))
+        sections_text = "\n\n".join(
+            f"[{n}] {section.title}\n{section.summary[: self.GUIDE_SUMMARY_CHARS]}"
+            for n, section in enumerate(document.sections, start=1)
+        )
+        try:
+            batch: _GuidanceBatch = self._run_gemini_chain(
+                schema=_GuidanceBatch,
+                prompt=STUDENT_GUIDE_PROMPT,
+                inputs={"topic": document.topic, "sections_text": sections_text},
+            )
+        except Exception:
+            self.logger.exception(f"{self.name}: Student guidance failed; skipping.")
+            return None
 
-        return {
-            section.title: g
-            for section, g in zip(document.sections, results)
-            if g is not None
-        }
+        guidance: dict[str, StudentGuidance] = {}
+        for item in batch.items:
+            if 1 <= item.section_number <= len(document.sections):
+                title = document.sections[item.section_number - 1].title
+                guidance.setdefault(
+                    title,
+                    StudentGuidance(
+                        search_terms=item.search_terms,
+                        source_types=item.source_types,
+                        related_subtopics=item.related_subtopics,
+                    ),
+                )
+        missing = len(document.sections) - len(guidance)
+        if missing:
+            self.logger.warning(f"{self.name}: Student guidance missing for {missing} section(s).")
+        return guidance or None
 
     @staticmethod
     def _assemble_markdown(section_bodies: list[tuple[str, str]]) -> str:

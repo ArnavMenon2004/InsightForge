@@ -26,3 +26,7 @@ env/
 # OS
 .DS_Store
 Thumbs.db
+# Saved reports (local research library)
+research_library.db
+# Saved progress of unfinished runs
+.cache/

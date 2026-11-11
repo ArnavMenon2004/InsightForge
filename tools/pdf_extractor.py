@@ -8,7 +8,7 @@ from pypdf import PdfReader
 _REF_HEADING = re.compile(r"^\s*(?:\d+[.)]?\s*)?(references|bibliography|works cited)\s*$", re.I)
 _PAGE_NUM = re.compile(r"^\s*(?:page\s*)?\d{1,4}(?:\s*(?:/|of)\s*\d{1,4})?\s*$", re.I)
 _ABSTRACT = re.compile(r"^\s*abstract\b", re.I)
-_BAD_TITLE = re.compile(r"untitled|microsoft word|\.(docx?|pdf|tex)$", re.I)
+_BAD_TITLE = re.compile(r"untitled|anonymous|unspecified|microsoft word|\.(docx?|pdf|tex)$", re.I)
 
 
 def extract_paper(reader: PdfReader) -> tuple[str, str]:

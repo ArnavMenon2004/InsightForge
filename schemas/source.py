@@ -28,3 +28,14 @@ class Source(BaseModel):
     source_type: SourceType = SourceType.OTHER
 
     score: float | None = None
+
+    # Bibliographic metadata. Filled for papers from the scholarly APIs,
+    # None for ordinary web pages (web search returns no authors or dates).
+    authors: list[str] | None = None
+    year: int | None = None
+    venue: str | None = None
+    doi: str | None = None
+    pdf_url: str | None = None
+    cited_by: int | None = None
+    paper_id: str | None = None          # OpenAlex work id, e.g. "W2741809807"
+    references: list[str] | None = None  # OpenAlex ids of the works this paper cites

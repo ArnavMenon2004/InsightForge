@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import threading
 import time
 from abc import ABC
+from collections import deque
 from typing import Any
 
 from config.llm import (
@@ -9,6 +11,7 @@ from config.llm import (
     get_structured_gemini_llm,
     get_structured_summariser_llm,
 )
+from config.settings import GEMINI_REQUESTS_PER_MINUTE
 from schemas.result import AgentResult
 from utils.logger import logger
 
@@ -37,6 +40,28 @@ class BaseAgent(ABC):
     )
     _RETRY_WAITS = (15, 30, 60, 90)  # seconds before retries 2..5
 
+    # Shared by every agent and every user session in this process.
+    _pace_lock = threading.Lock()
+    _recent_calls: deque[float] = deque()
+
+    def _wait_for_slot(self) -> None:
+        """
+        Block until sending one more request keeps the app within
+        GEMINI_REQUESTS_PER_MINUTE over any 60-second window.
+        """
+        while True:
+            with BaseAgent._pace_lock:
+                now = time.monotonic()
+                calls = BaseAgent._recent_calls
+                while calls and now - calls[0] >= 60:
+                    calls.popleft()
+                if len(calls) < GEMINI_REQUESTS_PER_MINUTE:
+                    calls.append(now)
+                    return
+                wait = 60 - (now - calls[0]) + 0.05
+            self.logger.info(f"{self.name}: per-minute request limit reached; waiting {wait:.0f}s.")
+            time.sleep(wait)
+
     def _invoke_with_retry(self, chain: Any, inputs: Any) -> Any:
         """
         Invoke a chain, retrying the SAME model on transient Gemini errors
@@ -45,6 +70,7 @@ class BaseAgent(ABC):
         """
         attempts = len(self._RETRY_WAITS) + 1
         for attempt in range(1, attempts + 1):
+            self._wait_for_slot()
             try:
                 return chain.invoke(inputs)
             except Exception as exc:

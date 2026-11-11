@@ -104,6 +104,53 @@ class SourceDiversityReport(BaseModel):
     total_sources: int = 0
 
 
+class ConsensusSource(BaseModel):
+    """One source and how it bears on the consensus claim."""
+
+    title: str
+    url: str
+    stance: str  # "supports", "contradicts" or "mixed"
+
+
+class ConsensusReport(BaseModel):
+    """How the collected sources lean on the report's central claim."""
+
+    claim: str
+    verdict: str  # computed in code from the counts, never by the model
+    supporting: int = 0
+    contradicting: int = 0
+    mixed: int = 0
+    considered: int = 0  # sources whose excerpts the model read
+    summary: str = ""
+    caveats: list[str] = Field(default_factory=list)
+    sources: list[ConsensusSource] = Field(default_factory=list)
+
+
+class PaperExtract(BaseModel):
+    """One row of the paper table."""
+
+    # From the scholarly API record
+    title: str
+    authors: list[str] = Field(default_factory=list)
+    year: int | None = None
+    venue: str | None = None
+    url: str
+    pdf_url: str | None = None
+    # Read from the abstract by the model
+    study_design: str
+    sample_size: str = "Not stated"
+    key_finding: str
+    limitation: str = "Not stated"
+    # Rule of thumb from the study type, computed in code
+    evidence_level: str = "Low"
+
+
+class PaperExtractionTable(BaseModel):
+    """Study details for the papers a run collected."""
+
+    papers: list[PaperExtract] = Field(default_factory=list)
+
+
 class FinalReport(BaseModel):
     """
     Complete output produced by the full InsightForge pipeline.
@@ -155,4 +202,14 @@ class FinalReport(BaseModel):
     source_diversity: SourceDiversityReport | None = Field(
         default=None,
         description="Source domain-type breakdown; None until diversity step runs.",
+    )
+
+    consensus: ConsensusReport | None = Field(
+        default=None,
+        description="How the sources lean on the central claim; None until the consensus step runs.",
+    )
+
+    paper_extracts: PaperExtractionTable | None = Field(
+        default=None,
+        description="Paper table; None until the extraction step runs, empty if too few papers.",
     )

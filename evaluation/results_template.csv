@@ -1,0 +1,3 @@
+topic,system,date,web_search_on,minutes,sources_total,links_ok,links_dead,links_blocked_or_unclear,authority_sources,claims_sampled,claims_supported,own_confidence,inconsistencies_found_by_reader,inconsistencies_flagged_by_system,coverage_hits,coverage_total,limit_message,notes
+Future of quantum computing,InsightForge,2026-10-30,yes,,51,41,0,10,18,,,High (10/10 supported),1,1,,,,run 4
+Future of quantum computing,ChatGPT free,2026-10-30,yes,,11,8,1,2,8,,,High (self-graded 10/10),1,0,,,,"1 dead NIST link; Springer and IEEE pages did not match, check by hand"

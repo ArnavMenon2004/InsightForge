@@ -283,6 +283,48 @@ class PDFExporter:
                 )
                 story.append(Paragraph(f"<i>{_x(fc.explanation)}</i>", body_style))
 
+        # Evidence consensus
+        if report.consensus:
+            cs = report.consensus
+            story.append(
+                HRFlowable(width="100%", thickness=0.5, color=colors.lightgrey)
+            )
+            story.append(Paragraph("Evidence Consensus", h2_style))
+            story.append(Paragraph(f"<i>Claim:</i> {_x(cs.claim)}", body_style))
+            story.append(
+                Paragraph(
+                    f"<b>{_x(cs.verdict)}</b> — {cs.supporting} support, {cs.mixed} mixed, "
+                    f"{cs.contradicting} contradict (of {cs.considered} sources read, by excerpt).",
+                    body_style,
+                )
+            )
+            if cs.summary:
+                story.append(Paragraph(_x(cs.summary), body_style))
+            for caveat in cs.caveats:
+                story.append(Paragraph(f"• {_x(caveat)}", body_style))
+
+        # Paper table
+        if report.paper_extracts and report.paper_extracts.papers:
+            story.append(
+                HRFlowable(width="100%", thickness=0.5, color=colors.lightgrey)
+            )
+            story.append(Paragraph("Paper Table", h2_style))
+            for paper in report.paper_extracts.papers:
+                who = ", ".join(paper.authors[:3]) + (" et al." if len(paper.authors) > 3 else "")
+                meta = " · ".join(str(bit) for bit in (who, paper.venue, paper.year) if bit)
+                story.append(Paragraph(f"<b>{_x(paper.title)}</b>", body_style))
+                if meta:
+                    story.append(Paragraph(f"<i>{_x(meta)}</i>", body_style))
+                story.append(
+                    Paragraph(
+                        f"Design: {_x(paper.study_design)} · Sample: {_x(paper.sample_size)} · "
+                        f"Evidence level by study type: {_x(paper.evidence_level)}",
+                        body_style,
+                    )
+                )
+                story.append(Paragraph(f"Finding: {_x(paper.key_finding)}", body_style))
+                story.append(Paragraph(f"Limitation: {_x(paper.limitation)}", body_style))
+
         # Consistency check
         if report.contradiction_report:
             cr = report.contradiction_report

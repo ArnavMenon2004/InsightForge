@@ -4,20 +4,34 @@ Redesigned UI: research intelligence platform aesthetic.
 All pipeline logic, schemas, and backend calls are unchanged.
 """
 
+import csv
 import html
+import io
+import re
+from datetime import date
+from urllib.parse import urlparse
 
 import streamlit as st
+import streamlit.components.v1 as components
 from pypdf import PdfReader
 
 from agents.base_agent import BaseAgent
+from agents.claim_checker import ClaimCheckAgent
+from agents.paper_matrix import PaperMatrixAgent
+from agents.qa import QAAgent
 from config.settings import PPT_PAPER_CHAR_LIMIT
+from graphs.pipeline import _classify_source as classify_source
 from graphs.pipeline import pipeline
 from prompts.ppt import PPT_OUTLINE_PROMPT, SlideOutline
 from schemas.state import GraphState
 from tools.export import PDFExporter
+from tools.knowledge_graph import generate_knowledge_graph_html
+from tools.reference_export import export_bibtex
+from tools.report_text import unique_sources
 from tools.pdf_extractor import extract_paper, fit_to_limit
 from tools.ppt_checker import unverified_numbers
 from tools.ppt_generator import PPTGenerator
+from utils import library
 from utils.logger import logger
 
 
@@ -59,228 +73,299 @@ st.set_page_config(
 st.markdown(
     """
     <style>
+    :root {
+        --bg: #0c0c0e; --surface: #0f0f14; --surface-2: #111118;
+        --border: #1c1c26; --border-strong: #2a2a3a;
+        --text-strong: #ffffff; --text: #e0e0f0; --text-soft: #c8c8e0;
+        --muted: #a0a0c0; --dim: #8888aa;
+        --accent: #8f8fe0; --accent-border: #4a4a7a;
+    }
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap');
 
     html, body, [class*="css"] { font-family: 'Inter', -apple-system, sans-serif; }
 
-    .stApp { background-color: #0c0c0e; color: #e0e0f0; }
+    .stApp { background-color: var(--bg); color: var(--text); }
 
     #MainMenu, footer, header { visibility: hidden; }
     .block-container { padding-top: 2.5rem; padding-bottom: 4rem; max-width: 860px; }
 
     /* Sidebar */
-    [data-testid="stSidebar"] { background-color: #0f0f12; border-right: 1px solid #1e1e26; }
+    [data-testid="stSidebar"] { background-color: var(--surface); border-right: 1px solid var(--border); }
     [data-testid="stSidebar"] .block-container { padding-top: 2rem; max-width: 100%; }
 
     .if-eyebrow {
         font-family: 'JetBrains Mono', monospace;
         font-size: 0.7rem; font-weight: 500; letter-spacing: 0.12em;
-        color: #a0a0c0; text-transform: uppercase; margin-bottom: 0.75rem;
+        color: var(--muted); text-transform: uppercase; margin-bottom: 0.75rem;
     }
     .if-wordmark {
         font-size: 1.1rem; font-weight: 600; letter-spacing: 0.18em;
-        color: #ffffff; text-transform: uppercase; font-family: 'Inter', sans-serif; margin-bottom: 0.1rem;
+        color: var(--text-strong); text-transform: uppercase; font-family: 'Inter', sans-serif; margin-bottom: 0.1rem;
     }
     .if-tagline {
-        font-family: 'JetBrains Mono', monospace; font-size: 0.65rem;
-        letter-spacing: 0.1em; color: #8888aa; text-transform: uppercase; margin-bottom: 1.8rem;
+        font-family: 'JetBrains Mono', monospace; font-size: 0.72rem;
+        letter-spacing: 0.1em; color: var(--dim); text-transform: uppercase; margin-bottom: 1.8rem;
     }
 
     /* Sidebar pipeline stages */
     .pipe-stage {
         display: flex; align-items: center; gap: 0.75rem; padding: 0.4rem 0;
-        font-size: 0.9rem; color: #e0e0f0; font-family: 'Inter', sans-serif; font-weight: 400;
+        font-size: 0.9rem; color: var(--text); font-family: 'Inter', sans-serif; font-weight: 400;
     }
     .pipe-stage .stage-num {
-        font-family: 'JetBrains Mono', monospace; font-size: 0.68rem;
-        color: #8888aa; min-width: 20px;
+        font-family: 'JetBrains Mono', monospace; font-size: 0.72rem;
+        color: var(--dim); min-width: 20px;
     }
-    .pipe-stage .stage-dot { font-size: 0.6rem; color: #6060a0; }
+    .pipe-stage .stage-dot { font-size: 0.72rem; color: var(--dim); }
 
-    .sidebar-rule { border: none; border-top: 1px solid #1a1a22; margin: 1.2rem 0; }
+    .sidebar-rule { border: none; border-top: 1px solid var(--border); margin: 1.2rem 0; }
 
     .sys-tag {
         font-family: 'JetBrains Mono', monospace; font-size: 0.75rem;
-        color: #c0c0d8; letter-spacing: 0.06em; padding: 0.2rem 0; display: block;
+        color: var(--text-soft); letter-spacing: 0.06em; padding: 0.2rem 0; display: block;
     }
     .sidebar-version {
-        font-family: 'JetBrains Mono', monospace; font-size: 0.6rem;
-        color: #50507a; letter-spacing: 0.1em; text-transform: uppercase; margin-top: 2rem;
+        font-family: 'JetBrains Mono', monospace; font-size: 0.72rem;
+        color: var(--dim); letter-spacing: 0.1em; text-transform: uppercase; margin-top: 2rem;
     }
 
     /* Page header */
-    .if-header { margin-bottom: 3rem; padding-bottom: 2rem; border-bottom: 1px solid #1a1a22; }
-    .if-header-mark { font-size: 0.9rem; color: #7070b0; margin-bottom: 0.5rem; display: block; }
+    .if-header { margin-bottom: 3rem; padding-bottom: 2rem; border-bottom: 1px solid var(--border); }
+    .if-header-mark { font-size: 0.9rem; color: var(--accent); margin-bottom: 0.5rem; display: block; }
     .if-descriptor {
         font-family: 'JetBrains Mono', monospace; font-size: 0.72rem;
-        color: #8888aa; letter-spacing: 0.08em; margin-top: 0.6rem;
+        color: var(--dim); letter-spacing: 0.08em; margin-top: 0.6rem;
     }
 
     /* Input workspace */
     .workspace-label {
-        font-family: 'JetBrains Mono', monospace; font-size: 0.68rem;
-        letter-spacing: 0.14em; color: #a0a0c8; text-transform: uppercase; margin-bottom: 0.4rem;
+        font-family: 'JetBrains Mono', monospace; font-size: 0.72rem;
+        letter-spacing: 0.14em; color: var(--muted); text-transform: uppercase; margin-bottom: 0.4rem;
     }
-    .workspace-instruction { font-size: 1.0rem; color: #c0c0e0; margin-bottom: 1.2rem; font-weight: 300; }
+    .workspace-instruction { font-size: 1.0rem; color: var(--text-soft); margin-bottom: 1.2rem; font-weight: 300; }
 
     [data-testid="stTextInput"] input {
-        background-color: #111118 !important; border: 1px solid #2a2a3a !important;
-        border-radius: 4px !important; color: #ffffff !important;
+        background-color: var(--surface-2) !important; border: 1px solid var(--border-strong) !important;
+        border-radius: 4px !important; color: var(--text-strong) !important;
         font-size: 1.05rem !important; padding: 0.9rem 1rem !important; font-family: 'Inter', sans-serif !important;
     }
-    [data-testid="stTextInput"] input:focus { border-color: #5a5aaa !important; box-shadow: none !important; }
-    [data-testid="stTextInput"] input::placeholder { color: #40404e !important; }
+    [data-testid="stTextInput"] input:focus { border-color: var(--accent) !important; box-shadow: none !important; }
+    [data-testid="stTextInput"] input::placeholder { color: #6f6f8a !important; }
     [data-testid="stTextInput"] label { display: none !important; }
 
     [data-testid="stSelectbox"] > div > div {
-        background-color: #111118 !important; border: 1px solid #222230 !important;
-        border-radius: 4px !important; color: #e0e0f0 !important; font-size: 0.9rem !important;
+        background-color: var(--surface-2) !important; border: 1px solid var(--border-strong) !important;
+        border-radius: 4px !important; color: var(--text) !important; font-size: 0.9rem !important;
     }
     [data-testid="stSelectbox"] label {
-        font-family: 'JetBrains Mono', monospace !important; font-size: 0.65rem !important;
-        letter-spacing: 0.1em !important; color: #a0a0c0 !important; text-transform: uppercase !important;
+        font-family: 'JetBrains Mono', monospace !important; font-size: 0.72rem !important;
+        letter-spacing: 0.1em !important; color: var(--muted) !important; text-transform: uppercase !important;
     }
 
     /* Run button */
     [data-testid="stButton"] > button {
-        background-color: transparent !important; border: 1px solid #4a4a7a !important;
-        border-radius: 3px !important; color: #c0c0e8 !important;
+        background-color: transparent !important; border: 1px solid var(--accent-border) !important;
+        border-radius: 3px !important; color: var(--text-soft) !important;
         font-family: 'JetBrains Mono', monospace !important; font-size: 0.75rem !important;
         letter-spacing: 0.1em !important; padding: 0.65rem 1.8rem !important;
         text-transform: uppercase !important; transition: all 0.15s ease !important; font-weight: 500 !important;
     }
     [data-testid="stButton"] > button:hover {
-        border-color: #7070aa !important; color: #ffffff !important; background-color: #18182a !important;
+        border-color: var(--accent) !important; color: var(--text-strong) !important; background-color: #18182a !important;
     }
 
     /* Pipeline status */
     .pipeline-status {
-        background-color: #0f0f14; border: 1px solid #1e1e2a;
+        background-color: var(--surface); border: 1px solid var(--border);
         border-radius: 4px; padding: 1.2rem 1.4rem; margin: 1.5rem 0;
     }
     .ps-label {
-        font-family: 'JetBrains Mono', monospace; font-size: 0.65rem;
+        font-family: 'JetBrains Mono', monospace; font-size: 0.72rem;
         letter-spacing: 0.14em; text-transform: uppercase; margin-bottom: 0.9rem;
     }
     .ps-stages { display: flex; gap: 2rem; flex-wrap: wrap; }
     .ps-stage {
         display: flex; align-items: center; gap: 0.4rem;
-        font-size: 0.82rem; color: #55556a; font-family: 'Inter', sans-serif;
+        font-size: 0.82rem; color: var(--dim); font-family: 'Inter', sans-serif;
     }
     .ps-stage.done { color: #7ab87a; }
-    .ps-stage.active { color: #ffffff; }
-    .ps-stage .ps-dot { font-size: 0.5rem; }
+    .ps-stage.active { color: var(--text-strong); }
+    .ps-stage .ps-dot { font-size: 0.72rem; }
 
     /* Complete strip */
     .complete-strip {
-        background-color: #0d0d12; border: 1px solid #1e2e1e; border-left: 3px solid #4a7a4a;
+        background-color: var(--surface); border: 1px solid #1e2e1e; border-left: 3px solid #4a7a4a;
         border-radius: 3px; padding: 0.9rem 1.2rem; margin: 1.5rem 0;
         display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem;
     }
     .cs-label {
-        font-family: 'JetBrains Mono', monospace; font-size: 0.65rem;
+        font-family: 'JetBrains Mono', monospace; font-size: 0.72rem;
         letter-spacing: 0.14em; color: #6ab06a; text-transform: uppercase;
     }
-    .cs-meta { font-family: 'JetBrains Mono', monospace; font-size: 0.65rem; color: #a0a0c0; letter-spacing: 0.05em; }
+    .cs-meta { font-family: 'JetBrains Mono', monospace; font-size: 0.72rem; color: var(--muted); letter-spacing: 0.05em; }
 
     /* Report header */
     .report-eyebrow {
-        font-family: 'JetBrains Mono', monospace; font-size: 0.65rem;
-        letter-spacing: 0.18em; color: #8080b0; text-transform: uppercase; margin-bottom: 0.7rem;
+        font-family: 'JetBrains Mono', monospace; font-size: 0.72rem;
+        letter-spacing: 0.18em; color: var(--dim); text-transform: uppercase; margin-bottom: 0.7rem;
     }
     .report-title {
-        font-size: 1.9rem; font-weight: 600; color: #ffffff;
+        font-size: 1.9rem; font-weight: 600; color: var(--text-strong);
         line-height: 1.25; letter-spacing: -0.01em; margin-bottom: 1.2rem; font-family: 'Inter', sans-serif;
     }
     .report-meta-strip { display: flex; gap: 2.5rem; flex-wrap: wrap; margin-bottom: 1.5rem; }
     .rms-item { display: flex; flex-direction: column; gap: 0.15rem; }
     .rms-label {
-        font-family: 'JetBrains Mono', monospace; font-size: 0.58rem;
-        letter-spacing: 0.12em; color: #7070a0; text-transform: uppercase;
+        font-family: 'JetBrains Mono', monospace; font-size: 0.72rem;
+        letter-spacing: 0.12em; color: var(--dim); text-transform: uppercase;
     }
-    .rms-value { font-size: 0.92rem; color: #e0e0f0; font-weight: 400; }
+    .rms-value { font-size: 0.92rem; color: var(--text); font-weight: 400; }
 
     /* Export */
     .export-label {
-        font-family: 'JetBrains Mono', monospace; font-size: 0.65rem;
-        letter-spacing: 0.14em; color: #8080b0; text-transform: uppercase; margin-bottom: 0.4rem;
+        font-family: 'JetBrains Mono', monospace; font-size: 0.72rem;
+        letter-spacing: 0.14em; color: var(--dim); text-transform: uppercase; margin-bottom: 0.4rem;
     }
-    .export-sub { font-size: 0.82rem; color: #9090b0; margin-bottom: 1rem; font-weight: 300; }
+    .export-sub { font-size: 0.82rem; color: var(--muted); margin-bottom: 1rem; font-weight: 300; }
 
     [data-testid="stDownloadButton"] > button {
-        background-color: transparent !important; border: 1px solid #4a4a7a !important;
-        border-radius: 3px !important; color: #c0c0e8 !important;
+        background-color: transparent !important; border: 1px solid var(--accent-border) !important;
+        border-radius: 3px !important; color: var(--text-soft) !important;
         font-family: 'JetBrains Mono', monospace !important; font-size: 0.72rem !important;
         letter-spacing: 0.1em !important; padding: 0.55rem 1.4rem !important;
         text-transform: uppercase !important; transition: all 0.15s ease !important;
     }
     [data-testid="stDownloadButton"] > button:hover {
-        border-color: #7070aa !important; color: #ffffff !important; background-color: #14142a !important;
+        border-color: var(--accent) !important; color: var(--text-strong) !important; background-color: #14142a !important;
     }
 
     /* Executive summary */
     .exec-summary-block {
-        background-color: #0f0f14; border: 1px solid #1e1e2a; border-left: 2px solid #4a4a8a;
+        background-color: var(--surface); border: 1px solid var(--border); border-left: 2px solid #4a4a8a;
         border-radius: 3px; padding: 1.4rem 1.6rem; margin: 1.5rem 0 2rem 0;
     }
     .exec-summary-block .if-eyebrow { margin-bottom: 0.8rem; }
-    .exec-summary-body { font-size: 0.95rem; line-height: 1.8; color: #d0d0e8; font-weight: 300; max-width: 680px; }
+    .exec-summary-body { font-size: 0.95rem; line-height: 1.8; color: var(--text-soft); font-weight: 300; max-width: 680px; }
 
     /* Report sections */
-    .section-block { margin: 2.5rem 0; padding-bottom: 2.5rem; border-bottom: 1px solid #18181e; }
+    .section-block { margin: 2.5rem 0; padding-bottom: 2.5rem; border-bottom: 1px solid var(--border); }
     .section-header { display: flex; align-items: baseline; gap: 1rem; margin-bottom: 1rem; }
-    .section-num { font-family: 'JetBrains Mono', monospace; font-size: 0.65rem; color: #7070a0; min-width: 24px; }
-    .section-title { font-size: 1.0rem; font-weight: 500; color: #ffffff; text-transform: uppercase; font-family: 'Inter', sans-serif; }
-    .section-body { font-size: 0.92rem; line-height: 1.85; color: #c8c8e0; font-weight: 300; max-width: 700px; padding-left: 1.6rem; }
+    .section-num { font-family: 'JetBrains Mono', monospace; font-size: 0.72rem; color: var(--dim); min-width: 24px; }
+    .section-title { font-size: 1.0rem; font-weight: 500; color: var(--text-strong); text-transform: uppercase; font-family: 'Inter', sans-serif; }
+    .section-body { font-size: 0.92rem; line-height: 1.85; color: var(--text-soft); font-weight: 300; max-width: 700px; padding-left: 1.6rem; }
     .section-body p { margin-bottom: 1rem; }
 
     /* Evidence review */
     .evidence-header { display: flex; align-items: center; gap: 2rem; margin-bottom: 1.5rem; flex-wrap: wrap; }
     .confidence-badge {
-        font-family: 'JetBrains Mono', monospace; font-size: 0.62rem; letter-spacing: 0.14em;
+        font-family: 'JetBrains Mono', monospace; font-size: 0.72rem; letter-spacing: 0.14em;
         padding: 0.28rem 0.75rem; border-radius: 2px; text-transform: uppercase; font-weight: 500;
     }
     .confidence-high { background-color: #0d1f0d; color: #6ac86a; border: 1px solid #1e3a1e; }
     .confidence-medium { background-color: #1a1a0a; color: #c8c840; border: 1px solid #2e2e10; }
     .confidence-low { background-color: #1f0d0d; color: #c86060; border: 1px solid #3a1a1a; }
 
-    .verdict-tally { font-family: 'JetBrains Mono', monospace; font-size: 0.68rem; letter-spacing: 0.05em; }
+    .verdict-tally { font-family: 'JetBrains Mono', monospace; font-size: 0.72rem; letter-spacing: 0.05em; }
     .tally-supported { color: #6ab06a; }
     .tally-unverifiable { color: #b0b040; }
     .tally-unsupported { color: #b05050; }
 
     .claim-card {
-        background-color: #0f0f14; border: 1px solid #1a1a22;
+        background-color: var(--surface); border: 1px solid var(--border);
         border-radius: 3px; padding: 1rem 1.2rem; margin-bottom: 0.7rem;
     }
     .claim-verdict-row { display: flex; align-items: center; gap: 0.7rem; margin-bottom: 0.5rem; }
     .verdict-label {
-        font-family: 'JetBrains Mono', monospace; font-size: 0.58rem; letter-spacing: 0.12em;
+        font-family: 'JetBrains Mono', monospace; font-size: 0.72rem; letter-spacing: 0.12em;
         padding: 0.18rem 0.55rem; border-radius: 2px; text-transform: uppercase; font-weight: 500;
     }
     .vl-supported { background-color: #0a180a; color: #5aaa5a; border: 1px solid #1a2e1a; }
     .vl-unverifiable { background-color: #18180a; color: #aaaa30; border: 1px solid #28280e; }
     .vl-unsupported { background-color: #180a0a; color: #aa4040; border: 1px solid #2e1010; }
 
-    .claim-text { font-size: 0.88rem; color: #c8c8e0; line-height: 1.6; font-weight: 300; margin-bottom: 0.5rem; }
-    .claim-explanation { font-size: 0.8rem; color: #9090b8; line-height: 1.5; font-style: italic; }
+    .claim-text { font-size: 0.88rem; color: var(--text-soft); line-height: 1.6; font-weight: 300; margin-bottom: 0.5rem; }
+    .claim-explanation { font-size: 0.8rem; color: var(--muted); line-height: 1.5; font-style: italic; }
 
     /* Sources */
     .source-item {
         display: flex; gap: 1rem; padding: 0.75rem 0;
-        border-bottom: 1px solid #16161c; align-items: flex-start;
+        border-bottom: 1px solid var(--border); align-items: flex-start;
     }
-    .source-num { font-family: 'JetBrains Mono', monospace; font-size: 0.62rem; color: #6060a0; min-width: 24px; padding-top: 0.1rem; }
+    .source-num { font-family: 'JetBrains Mono', monospace; font-size: 0.72rem; color: var(--dim); min-width: 24px; padding-top: 0.1rem; }
     .source-body { flex: 1; min-width: 0; }
-    .source-title { font-size: 0.88rem; color: #a0a0d0; font-weight: 400; margin-bottom: 0.2rem; text-decoration: none; display: block; }
-    .source-title:hover { color: #ffffff; }
-    .source-domain { font-family: 'JetBrains Mono', monospace; font-size: 0.6rem; color: #6868a0; letter-spacing: 0.04em; }
-    .source-score { font-family: 'JetBrains Mono', monospace; font-size: 0.6rem; color: #6060a0; white-space: nowrap; padding-top: 0.1rem; }
+    .source-title { font-size: 0.88rem; color: var(--muted); font-weight: 400; margin-bottom: 0.2rem; text-decoration: none; display: block; }
+    .source-title:hover { color: var(--text-strong); }
+    .source-domain { font-family: 'JetBrains Mono', monospace; font-size: 0.72rem; color: var(--dim); letter-spacing: 0.04em; }
+    .source-score { font-family: 'JetBrains Mono', monospace; font-size: 0.72rem; color: var(--dim); white-space: nowrap; padding-top: 0.1rem; }
 
     /* Divider */
-    .if-rule { border: none; border-top: 1px solid #141418; margin: 2.5rem 0; }
+    .if-rule { border: none; border-top: 1px solid var(--border); margin: 2.5rem 0; }
 
-    .stAlert { background-color: #0f0f14 !important; border: 1px solid #2a1a1a !important; color: #cc8888 !important; border-radius: 3px !important; }
+    .stAlert { background-color: var(--surface) !important; border: 1px solid #2a1a1a !important; color: #cc8888 !important; border-radius: 3px !important; }
+    
+    /* Pending pipeline stage: readable, but quieter than done/active */
+    .ps-stages { gap: 0.6rem 1.6rem; }
+
+    /* Sidebar library */
+    [data-testid="stSidebar"] [data-testid="stTextInput"] input { font-size: 0.85rem !important; padding: 0.5rem 0.7rem !important; }
+    [data-testid="stSidebar"] [data-testid="stButton"] > button { padding: 0.35rem 0.5rem !important; font-size: 0.72rem !important; width: 100% !important; }
+    .lib-item { padding: 0.7rem 0 0.3rem 0; border-top: 1px solid var(--border); }
+    .lib-title { font-size: 0.85rem; color: var(--text); line-height: 1.35; }
+    .lib-meta { font-family: 'JetBrains Mono', monospace; font-size: 0.72rem; color: var(--dim); margin-top: 0.2rem; }
+
+    .guide-block {
+        background-color: var(--surface); border: 1px solid var(--border-strong); border-radius: 3px;
+        padding: 1rem 1.2rem; margin: 1.2rem 0 0 1.6rem; max-width: 700px;
+    }
+    .guide-items { color: var(--muted); font-size: 0.82rem; line-height: 1.6; }
+    .source-meta { font-size: 0.78rem; color: var(--muted); margin: 0.1rem 0 0.2rem 0; }
+    .source-meta a { color: var(--accent); text-decoration: none; }
+
+    /* Paper table */
+    .paper-table-wrap { overflow-x: auto; margin-bottom: 0.8rem; }
+    .paper-table { border-collapse: collapse; width: 100%; min-width: 760px; font-size: 0.82rem; }
+    .paper-table th {
+        font-family: 'JetBrains Mono', monospace; font-size: 0.72rem; letter-spacing: 0.1em;
+        text-transform: uppercase; text-align: left; color: var(--dim); font-weight: 500;
+        padding: 0.6rem 0.7rem; border-bottom: 1px solid var(--border-strong);
+    }
+    .paper-table td { padding: 0.75rem 0.7rem; border-bottom: 1px solid var(--border); color: var(--text-soft); vertical-align: top; line-height: 1.5; }
+    .paper-table td:first-child { min-width: 220px; }
+    .paper-table a { color: var(--muted) !important; text-decoration: none !important; }
+    .paper-table a:hover { color: var(--text-strong) !important; }
+    .paper-meta { font-size: 0.75rem; color: var(--dim); margin-top: 0.25rem; }
+    .paper-table .confidence-badge { display: inline-block; margin-top: 0.35rem; padding: 0.1rem 0.45rem; }
+    /* "Low" only means the study type ranks low (e.g. a narrative review); keep it neutral, not red. */
+    .level-neutral { background-color: var(--surface-2); color: var(--muted); border: 1px solid var(--border-strong); }
+
+    /* Evidence consensus bar */
+    .lean-bar { display: flex; height: 8px; border-radius: 2px; overflow: hidden; background: var(--border); margin: 0 0 0.9rem 0; }
+    .lean-s { background: #5aaa5a; } .lean-m { background: #aaaa30; } .lean-c { background: #aa4040; }
+
+    /* Form button (Ask) matches the other buttons */
+    [data-testid="stFormSubmitButton"] > button {
+        background-color: transparent !important; border: 1px solid var(--accent-border) !important;
+        border-radius: 3px !important; color: var(--text-soft) !important;
+        font-family: 'JetBrains Mono', monospace !important; font-size: 0.75rem !important;
+        letter-spacing: 0.1em !important; padding: 0.55rem 1.4rem !important; text-transform: uppercase !important;
+    }
+    [data-testid="stForm"] { border: none !important; padding: 0 !important; }
+    .source-item a.source-title { color: var(--muted) !important; text-decoration: none !important; }
+    .source-item a.source-title:hover { color: var(--text-strong) !important; }
+
+    /* Phones */
+    @media (max-width: 640px) {
+        .block-container { padding-left: 1rem; padding-right: 1rem; padding-top: 1.5rem; }
+        .if-header { margin-bottom: 1.8rem; padding-bottom: 1.2rem; }
+        .report-title { font-size: 1.4rem; }
+        .report-meta-strip { gap: 1rem 1.5rem; }
+        .section-header { flex-wrap: wrap; gap: 0.5rem; }
+        .section-body { padding-left: 0; }
+        .guide-block { margin-left: 0; }
+        .exec-summary-block { padding: 1rem 1.1rem; }
+        .evidence-header { gap: 0.8rem; }
+        .source-score { display: none; }
+    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -293,9 +378,57 @@ st.markdown(
 with st.sidebar:
     st.markdown('<div class="if-wordmark">InsightForge</div>', unsafe_allow_html=True)
     st.markdown('<div class="if-tagline">Research Workspace</div>', unsafe_allow_html=True)
+    # ── Library: saved reports, kept apart by the name typed here ──────────
+    st.markdown('<div class="if-eyebrow">Library</div>', unsafe_allow_html=True)
+    library_name = st.text_input(
+        "Library name", key="library_name",
+        placeholder="Your library name", label_visibility="collapsed",
+    )
+    if not library.normalise_owner(library_name):
+        st.caption("Type any private name to save your reports and open them again later.")
+    else:
+        library_search = st.text_input(
+            "Search saved reports", key="library_search",
+            placeholder="Search saved reports", label_visibility="collapsed",
+        )
+        saved_reports = library.list_sessions(library_name, library_search)
+        if not saved_reports:
+            st.caption("No reports match." if library_search.strip() else "No saved reports yet.")
+        for row in saved_reports:
+            meta = " · ".join(
+                str(bit) for bit in (row["created_at"][:10], f'{row["sources_count"]} sources', row["confidence"]) if bit
+            )
+            st.markdown(
+                f'<div class="lib-item"><div class="lib-title">{html.escape(row["title"] or row["query"])}</div>'
+                f'<div class="lib-meta">{html.escape(meta)}</div></div>',
+                unsafe_allow_html=True,
+            )
+            col_open, col_delete = st.columns(2)
+            if col_open.button("Open", key=f"lib_open_{row['id']}"):
+                loaded = library.load_session(library_name, row["id"])
+                if loaded:
+                    st.session_state["result"] = loaded
+                    st.session_state.pop("lib_confirm", None)
+                    st.session_state.pop("resumed_note", None)
+                else:
+                    st.error("This report could not be opened.")
+            confirming = st.session_state.get("lib_confirm") == row["id"]
+            if col_delete.button("Confirm" if confirming else "Delete", key=f"lib_del_{row['id']}"):
+                if confirming:
+                    library.delete_session(library_name, row["id"])
+                    st.session_state.pop("lib_confirm", None)
+                else:
+                    st.session_state["lib_confirm"] = row["id"]
+                st.rerun()
+            if confirming:
+                st.caption("Press Confirm to delete this report for good.")
+
+    st.markdown('<hr class="sidebar-rule">', unsafe_allow_html=True)
     st.markdown('<div class="if-eyebrow">Pipeline</div>', unsafe_allow_html=True)
 
-    for num, name in [("01","Planner"),("02","Researcher"),("03","Writer"),("04","Fact Checker"),("05","Citation")]:
+    for num, name in [("01","Planner"),("02","Researcher"),("03","Writer"),("04","Fact Checker"),
+                      ("05","Citation"),("06","Consistency"),("07","Consensus"),("08","Paper Table"),
+                      ("09","Source Mix")]:
         st.markdown(
             f'<div class="pipe-stage"><span class="stage-num">{num}</span>'
             f'<span class="stage-dot">◦</span>{name}</div>',
@@ -305,17 +438,17 @@ with st.sidebar:
     st.markdown('<hr class="sidebar-rule">', unsafe_allow_html=True)
     st.markdown('<div class="if-eyebrow">System</div>', unsafe_allow_html=True)
 
-    for tag in ["LangGraph","LangChain","Gemini","Tavily","Pydantic"]:
+    for tag in ["LangGraph","LangChain","Gemini","Tavily","OpenAlex","arXiv","Pydantic"]:
         st.markdown(f'<span class="sys-tag">{tag}</span>', unsafe_allow_html=True)
 
     st.markdown('<hr class="sidebar-rule">', unsafe_allow_html=True)
-    st.markdown('<div class="sidebar-version">v0.5.0</div>', unsafe_allow_html=True)
+    st.markdown('<div class="sidebar-version">v0.9.0</div>', unsafe_allow_html=True)
 
 # ---------------------------------------------------------------------------
 # Tabs
 # ---------------------------------------------------------------------------
 
-tab1, tab2 = st.tabs(["Research", "Paper to PPT"])
+tab1, tab2, tab3, tab4 = st.tabs(["Research", "Paper to PPT", "Claim Check", "Paper Compare"])
 
 # Paper to PPT is filled first so a st.stop() in the Research tab cannot skip it.
 with tab2:
@@ -401,6 +534,197 @@ with tab2:
                 unsafe_allow_html=True,
             )
 
+with tab4:
+    MATRIX_LIMIT = 5
+    st.markdown('<div class="workspace-label">Paper Compare</div>', unsafe_allow_html=True)
+    st.markdown(
+        '<div class="workspace-instruction">Upload 2 to 5 papers and compare them side by side.</div>',
+        unsafe_allow_html=True,
+    )
+    matrix_files = st.file_uploader(
+        "Research papers (PDF)", type=["pdf"], accept_multiple_files=True, key="matrix_files",
+    )
+    matrix_runs = st.session_state.setdefault("matrix_runs", 0)
+    matrix_button = st.button("Compare Papers →", disabled=matrix_runs >= MATRIX_LIMIT)
+    st.caption(
+        f"{MATRIX_LIMIT - matrix_runs} of {MATRIX_LIMIT} comparisons left this session. Each paper is read from "
+        "its first page and the sentences that best match method, data, results and limitations, not its full text."
+    )
+
+    if matrix_button:
+        if len(matrix_files or []) < 2:
+            st.error("Please upload at least 2 PDFs.")
+        else:
+            if len(matrix_files) > PaperMatrixAgent.MAX_PAPERS:
+                st.caption(f"Only the first {PaperMatrixAgent.MAX_PAPERS} papers are compared.")
+            st.session_state.pop("matrix", None)
+            try:
+                with st.spinner("Reading the papers and comparing them..."):
+                    readable, skipped = [], []
+                    for pdf in matrix_files[: PaperMatrixAgent.MAX_PAPERS]:
+                        try:
+                            text, title = extract_paper(PdfReader(pdf))
+                        except Exception:
+                            text, title = "", ""
+                        if len(text) < 500:
+                            skipped.append(pdf.name)  # scanned or unreadable
+                        else:
+                            readable.append({"file_name": pdf.name, "title": title, "text": text})
+                    if len(readable) < 2:
+                        raise ValueError(
+                            "Fewer than 2 of these PDFs contain readable text (they may be scanned images)."
+                        )
+                    st.session_state["matrix"] = {
+                        "result": PaperMatrixAgent().compare(readable),
+                        "skipped": skipped,
+                    }
+                    st.session_state["matrix_runs"] = matrix_runs + 1
+            except ValueError as exc:
+                st.error(str(exc))
+            except Exception as exc:
+                logger.exception("Paper comparison failed.")
+                st.error(friendly_error(exc, "The papers could not be compared."))
+
+    # Rendered from session_state so the result survives the rerun a download click causes.
+    matrix_state = st.session_state.get("matrix")
+    if matrix_state:
+        matrix = matrix_state["result"]
+        if matrix_state["skipped"]:
+            st.caption("Skipped (no readable text): " + ", ".join(matrix_state["skipped"]))
+
+        st.markdown('<hr class="if-rule">', unsafe_allow_html=True)
+        st.markdown(
+            f'<div class="if-eyebrow">Comparison &nbsp;—&nbsp; {len(matrix.rows)} papers</div>',
+            unsafe_allow_html=True,
+        )
+        matrix_rows_html = "".join(
+            '<tr>'
+            f'<td><b>[{n}]</b> {html.escape(row.title)}'
+            f'<div class="paper-meta">{html.escape(row.authors_year)} · {html.escape(row.file_name)}</div></td>'
+            f'<td>{html.escape(row.objective)}</td>'
+            f'<td>{html.escape(row.method)}</td>'
+            f'<td>{html.escape(row.data)}</td>'
+            f'<td>{html.escape(row.key_finding)}</td>'
+            f'<td>{html.escape(row.limitation)}</td>'
+            '</tr>'
+            for n, row in enumerate(matrix.rows, start=1)
+        )
+        st.markdown(
+            '<div class="paper-table-wrap"><table class="paper-table" style="min-width:980px;">'
+            '<thead><tr><th>Paper</th><th>Objective</th><th>Method</th><th>Data</th>'
+            '<th>Key finding</th><th>Limitation</th></tr></thead>'
+            f'<tbody>{matrix_rows_html}</tbody></table></div>',
+            unsafe_allow_html=True,
+        )
+
+        for heading, items in (
+            ("Where the papers agree", matrix.agreements),
+            ("Where they differ", matrix.differences),
+            ("Questions none of them answers", matrix.gaps),
+        ):
+            if items:
+                st.markdown(
+                    '<div class="claim-card">'
+                    f'<div class="rms-label">{heading}</div>'
+                    '<ul class="claim-text" style="padding-left:1.1rem;margin:0.5rem 0 0 0;">'
+                    + "".join(f"<li>{html.escape(item)}</li>" for item in items)
+                    + '</ul></div>',
+                    unsafe_allow_html=True,
+                )
+
+        matrix_csv = io.StringIO()
+        matrix_writer = csv.writer(matrix_csv)
+        matrix_writer.writerow(["Paper", "File", "Authors / year", "Objective", "Method", "Data", "Key finding", "Limitation"])
+        for row in matrix.rows:
+            matrix_writer.writerow([row.title, row.file_name, row.authors_year, row.objective,
+                                    row.method, row.data, row.key_finding, row.limitation])
+        st.download_button(
+            label="Download comparison (CSV)",
+            data=matrix_csv.getvalue().encode("utf-8-sig"),
+            file_name="insightforge_paper_comparison.csv",
+            mime="text/csv",
+        )
+
+with tab3:
+    CLAIM_LIMIT = 10
+    st.markdown('<div class="workspace-label">Claim Check</div>', unsafe_allow_html=True)
+    st.markdown(
+        '<div class="workspace-instruction">Type a claim and see how published papers treat it.</div>',
+        unsafe_allow_html=True,
+    )
+    claim_checks = st.session_state.setdefault("claim_checks", [])
+
+    with st.form("claim_form", clear_on_submit=True):
+        claim_text = st.text_input(
+            "Claim", key="claim_text", label_visibility="collapsed",
+            placeholder="e.g. Microplastics have been detected in human blood",
+        )
+        claim_asked = st.form_submit_button("Check Claim →", disabled=len(claim_checks) >= CLAIM_LIMIT)
+
+    if claim_asked and claim_text.strip():
+        claim_text = " ".join(claim_text.split())
+        if any(c.claim.lower() == claim_text.lower() for c in claim_checks):
+            st.caption("You already checked this claim. The result is below.")
+        else:
+            try:
+                with st.spinner("Searching papers and reading their abstracts..."):
+                    claim_checks.append(ClaimCheckAgent().check(claim_text))
+            except Exception as exc:
+                logger.exception("Claim check failed.")
+                st.error(friendly_error(exc, "The claim could not be checked."))
+
+    st.caption(
+        f"{CLAIM_LIMIT - len(claim_checks)} of {CLAIM_LIMIT} checks left this session. Papers come from "
+        "OpenAlex and arXiv; each is judged from an excerpt of its abstract, shown under it."
+    )
+
+    for check in reversed(claim_checks):
+        sided = check.supporting + check.contradicting
+        check_css = (
+            "confidence-high" if "upport" in check.verdict
+            else "confidence-low" if "isputed" in check.verdict
+            else "confidence-medium"
+        )
+        bar_html = "".join(
+            f'<span class="{css}" style="width:{100 * n / sided:.1f}%"></span>'
+            for css, n in (("lean-s", check.supporting), ("lean-c", check.contradicting))
+            if sided and n
+        )
+        st.markdown(
+            '<div class="claim-card">'
+            '<div class="rms-label">Claim</div>'
+            f'<div class="claim-text" style="font-size:0.95rem;">{html.escape(check.claim)}</div>'
+            '<div class="evidence-header" style="margin:0.8rem 0 0.6rem 0;">'
+            f'<span class="confidence-badge {check_css}">{html.escape(check.verdict)}</span>'
+            '<span class="verdict-tally">'
+            f'<span class="tally-supported">{check.supporting} support</span> &nbsp;·&nbsp; '
+            f'<span class="tally-unsupported">{check.contradicting} contradict</span> &nbsp;·&nbsp; '
+            f'{check.mentioning} mention &nbsp;·&nbsp; {check.considered} papers read'
+            '</span>'
+            '</div>'
+            + (f'<div class="lean-bar">{bar_html}</div>' if bar_html else "")
+            + f'<div class="claim-text">{html.escape(check.summary)}</div>'
+            '</div>',
+            unsafe_allow_html=True,
+        )
+        for paper in check.papers:
+            stance_css = {"supports": "vl-supported", "contradicts": "vl-unsupported"}.get(paper.stance, "vl-unverifiable")
+            who = ", ".join(paper.authors[:3]) + (" et al." if len(paper.authors) > 3 else "")
+            meta = " · ".join(html.escape(str(bit)) for bit in (who, paper.venue, paper.year) if bit)
+            st.markdown(
+                '<div class="source-item">'
+                '<div class="source-body">'
+                f'<span class="verdict-label {stance_css}">{html.escape(paper.stance)}</span> &nbsp;'
+                f'<a class="source-title" style="display:inline;" href="{html.escape(paper.url)}" target="_blank" '
+                f'rel="noopener noreferrer">{html.escape(paper.title)}</a>'
+                + (f'<div class="source-meta">{meta}</div>' if meta else "")
+                + f'<div class="claim-explanation">{html.escape(paper.excerpt)}</div>'
+                '</div>'
+                '</div>',
+                unsafe_allow_html=True,
+            )
+        st.markdown('<hr class="if-rule">', unsafe_allow_html=True)
+
 with tab1:
     # ---------------------------------------------------------------------------
     # Page header
@@ -411,7 +735,7 @@ with tab1:
         <div class="if-header">
             <span class="if-header-mark">◈</span>
             <div class="if-wordmark" style="font-size:1.4rem;letter-spacing:0.22em;">INSIGHTFORGE</div>
-            <div class="if-tagline" style="color:#50506a;margin-bottom:0.6rem;">AI RESEARCH WORKSPACE</div>
+            <div class="if-tagline" style="margin-bottom:0.6rem;">AI RESEARCH WORKSPACE</div>
             <div class="if-descriptor">
                 Multi-agent research &nbsp;·&nbsp; Evidence synthesis &nbsp;·&nbsp; Source verification
             </div>
@@ -442,6 +766,12 @@ with tab1:
         audience = choice_box("AUDIENCE", ["Auto","Beginner","Student","Developer","Executive"])
     with col_depth:
         depth = choice_box("DEPTH", ["Auto","Basic","Intermediate","Advanced"])
+    with col_empty:
+        st.markdown("<div style='margin-top:1.9rem;'></div>", unsafe_allow_html=True)
+        use_academic = st.toggle(
+            "Include academic papers", value=True,
+            help="Adds papers from OpenAlex and arXiv to every section. Uses no extra Gemini requests or Tavily searches.",
+        )
 
     audience_override = None if audience == "Auto" else audience
     depth_override    = None if depth == "Auto" else depth
@@ -456,16 +786,37 @@ with tab1:
 
     status_placeholder = st.empty()
 
+    PIPELINE_STAGES = [
+        ("plan",        "Planning"),
+        ("document",    "Research"),
+        ("draft",       "Writing"),
+        ("fact_check",  "Fact Check"),
+        ("report",      "Citation"),
+        ("consistency", "Consistency"),
+        ("consensus",   "Consensus"),
+        ("extract",     "Paper Table"),
+        ("diversity",   "Source Mix"),
+    ]
+
+    def stages_done(state) -> set:
+        """Which pipeline stages have produced their output in this state."""
+        done = {k for k in ("plan", "document", "draft", "report") if state.get(k) is not None}
+        draft, report = state.get("draft"), state.get("report")
+        if (draft and draft.fact_check) or (report and report.fact_check):
+            done.add("fact_check")
+        if report and report.contradiction_report is not None:
+            done.add("consistency")
+        if report and report.consensus is not None:
+            done.add("consensus")
+        if report and report.paper_extracts is not None:
+            done.add("extract")
+        if report and report.source_diversity is not None:
+            done.add("diversity")
+        return done
+
     def render_pipeline_status(done: set, active: str | None = None) -> str:
-        stage_map = [
-            ("plan",       "Planning"),
-            ("document",   "Web Research"),
-            ("draft",      "Synthesis"),
-            ("fact_check", "Fact Verification"),
-            ("report",     "Citation"),
-        ]
         stage_html = ""
-        for key, label in stage_map:
+        for key, label in PIPELINE_STAGES:
             if key in done:
                 css, dot = "done", "✓"
             elif key == active:
@@ -474,7 +825,7 @@ with tab1:
                 css, dot = "", "○"
             stage_html += f'<div class="ps-stage {css}"><span class="ps-dot">{dot}</span> {label}</div>'
 
-        label_color = "#6060a0" if active else "#4a8a4a"
+        label_color = "var(--dim)" if active else "#6ab06a"
         title       = "Research in Progress" if active else "Research Complete"
 
         return f"""
@@ -494,20 +845,25 @@ with tab1:
             st.stop()
 
         st.session_state.pop("result", None)
-        logger.info(f"Pipeline started: '{query}' audience={audience_override} depth={depth_override}")
+        logger.info(
+            f"Pipeline started: '{query}' audience={audience_override} "
+            f"depth={depth_override} academic={use_academic}"
+        )
 
         status_placeholder.markdown(render_pipeline_status(set(), active="plan"), unsafe_allow_html=True)
 
         try:
-            initial_state: GraphState = {"query": query, "audience": audience_override, "depth": depth_override}
+            initial_state: GraphState = {
+                "query": query, "audience": audience_override,
+                "depth": depth_override, "use_academic": use_academic,
+            }
             final_state: GraphState   = initial_state.copy()
             done_keys: set            = set()
 
             for chunk in pipeline.stream(initial_state, stream_mode="values"):
                 final_state = chunk
-                done_keys   = {k for k in ("plan","document","draft","fact_check","report") if chunk.get(k) is not None}
-                all_stages  = ["plan","document","draft","fact_check","report"]
-                active      = next((s for s in all_stages if s not in done_keys), None)
+                done_keys   = stages_done(chunk)
+                active      = next((key for key, _ in PIPELINE_STAGES if key not in done_keys), None)
                 status_placeholder.markdown(render_pipeline_status(done_keys, active), unsafe_allow_html=True)
                 logger.info(f"Pipeline: done={done_keys} active={active}")
 
@@ -526,6 +882,16 @@ with tab1:
 
         logger.info("Pipeline completed successfully.")
         st.session_state["result"] = final_state
+        st.session_state["resumed_note"] = final_state.get("resumed_sections") or 0
+
+        if library.normalise_owner(library_name):
+            saved_id = library.save_session(
+                library_name, query, final_state["plan"], final_state["document"], final_state["report"]
+            )
+            if saved_id:
+                st.rerun()  # so the new report shows in the sidebar library
+            else:
+                st.warning("The report is shown below but could not be saved to your library.")
 
     # Rendered from session state so the report survives reruns
     # (download clicks, widget changes, reconnects after a long run).
@@ -535,12 +901,22 @@ with tab1:
         document = final_state["document"]
         plan     = final_state["plan"]
 
-        sources_total = sum(len(s.sources) for s in document.sections)
+        sources_total = len({str(s.url) for sec in document.sections for s in sec.sources})
 
         status_placeholder.markdown(
-            render_pipeline_status({"plan","document","draft","fact_check","report"}),
+            render_pipeline_status({key for key, _ in PIPELINE_STAGES}),
             unsafe_allow_html=True,
         )
+
+        if st.session_state.get("resumed_note"):
+            st.caption(
+                f"Resumed: {st.session_state['resumed_note']} section(s) were reused from your earlier "
+                "attempt at this topic, so their searches and model calls were not repeated."
+            )
+
+        # Reports opened from the library were researched on their saved date.
+        created = final_state.get("created_at")
+        accessed_on = date.fromisoformat(created[:10]) if created else date.today()
 
         st.markdown(
             f"""<div class="complete-strip">
@@ -588,202 +964,405 @@ with tab1:
 
         st.markdown('<hr class="if-rule">', unsafe_allow_html=True)
 
-        # ── Executive summary ──────────────────────────────────────────────────
-
-        st.markdown(
-            f"""<div class="exec-summary-block">
-                <div class="if-eyebrow">Executive Summary</div>
-                <div class="exec-summary-body">{report.executive_summary}</div>
-            </div>""",
-            unsafe_allow_html=True,
+        tab_report, tab_evidence, tab_papers, tab_sources, tab_map, tab_ask = st.tabs(
+            ["Report", "Evidence", "Papers", "Sources", "Source Map", "Ask"]
         )
 
-        # ── Report sections ────────────────────────────────────────────────────
+        with tab_report:
+            # ── Executive summary ──────────────────────────────────────────────────
 
-        import html
-        import re
+            st.markdown(
+                f"""<div class="exec-summary-block">
+                    <div class="if-eyebrow">Executive Summary</div>
+                    <div class="exec-summary-body">{report.executive_summary}</div>
+                </div>""",
+                unsafe_allow_html=True,
+            )
 
-        for idx, raw in enumerate(re.split(r'\n---\n', report.markdown), start=1):
-            raw = raw.strip()
-            if not raw:
-                continue
-            m = re.match(r'^##\s+(.+)', raw)
-            section_title = m.group(1).strip() if m else f"Section {idx}"
-            body          = raw[m.end():].strip() if m else raw
-            paragraphs    = [p.strip() for p in body.split("\n\n") if p.strip()]
-            body_html     = "".join(f"<p>{p}</p>" for p in paragraphs)
+            # ── Report sections ────────────────────────────────────────────────────
 
-            # Per-section confidence badge (hidden when no claims were matched)
-            conf_badge_html = ""
-            sc = (report.section_confidences or {}).get(section_title)
-            if sc and sc.total > 0:
-                sc_css = {"High":"confidence-high","Medium":"confidence-medium","Low":"confidence-low"}.get(sc.confidence_label,"confidence-medium")
-                conf_badge_html = (
-                    f'<span class="confidence-badge {sc_css}" style="font-size:0.55rem;">'
-                    f'{sc.confidence_pct:.0f}% verified</span>'
-                )
+            for idx, raw in enumerate(re.split(r'\n---\n', report.markdown), start=1):
+                raw = raw.strip()
+                if not raw:
+                    continue
+                m = re.match(r'^##\s+(.+)', raw)
+                section_title = m.group(1).strip() if m else f"Section {idx}"
+                body          = raw[m.end():].strip() if m else raw
+                paragraphs    = [p.strip() for p in body.split("\n\n") if p.strip()]
+                body_html     = "".join(f"<p>{p}</p>" for p in paragraphs)
 
-            # Student Guide Mode block
-            guidance_html = ""
-            sg = (report.student_guidance or {}).get(section_title)
-            if sg:
-                def _guide_row(label: str, items: list[str]) -> str:
-                    return (
-                        '<div style="margin-bottom:0.6rem;">'
-                        f'<span class="rms-label">{label}</span>'
-                        f'<div style="color:#9a9ac8;font-size:0.82rem;line-height:1.6;">{" &nbsp;·&nbsp; ".join(html.escape(i) for i in items)}</div>'
-                        '</div>'
+                # Per-section confidence badge (hidden when no claims were matched)
+                conf_badge_html = ""
+                sc = (report.section_confidences or {}).get(section_title)
+                if sc and sc.total > 0:
+                    sc_css = {"High":"confidence-high","Medium":"confidence-medium","Low":"confidence-low"}.get(sc.confidence_label,"confidence-medium")
+                    conf_badge_html = (
+                        f'<span class="confidence-badge {sc_css}">'
+                        f'{sc.confidence_pct:.0f}% verified</span>'
                     )
-                guidance_html = (
-                    '<div style="background-color:#0d0d10;border:1px solid #2a2a3a;border-radius:3px;'
-                    'padding:1rem 1.2rem;margin:1.2rem 0 0 1.6rem;max-width:700px;">'
-                    '<div class="if-eyebrow" style="margin-bottom:0.8rem;">How to Research Further</div>'
-                    + _guide_row("Search terms", sg.search_terms)
-                    + _guide_row("Source types", sg.source_types)
-                    + _guide_row("Related subtopics", sg.related_subtopics)
-                    + '</div>'
+
+                # Student Guide Mode block
+                guidance_html = ""
+                sg = (report.student_guidance or {}).get(section_title)
+                if sg:
+                    def _guide_row(label: str, items: list[str]) -> str:
+                        return (
+                            '<div style="margin-bottom:0.6rem;">'
+                            f'<span class="rms-label">{label}</span>'
+                            f'<div class="guide-items">{" &nbsp;·&nbsp; ".join(html.escape(i) for i in items)}</div>'
+                            '</div>'
+                        )
+                    guidance_html = (
+                        '<div class="guide-block">'
+                        '<div class="if-eyebrow" style="margin-bottom:0.8rem;">How to Research Further</div>'
+                        + _guide_row("Search terms", sg.search_terms)
+                        + _guide_row("Source types", sg.source_types)
+                        + _guide_row("Related subtopics", sg.related_subtopics)
+                        + '</div>'
+                    )
+
+                # Built without blank/whitespace-only lines: Markdown ends an HTML
+                # block at a blank line and renders later indented lines as code.
+                st.markdown(
+                    '<div class="section-block">'
+                    '<div class="section-header">'
+                    f'<span class="section-num">{idx:02d}</span>'
+                    f'<span class="section-title">{section_title}</span>'
+                    f'{conf_badge_html}'
+                    '</div>'
+                    f'<div class="section-body">{body_html}</div>'
+                    f'{guidance_html}'
+                    '</div>',
+                    unsafe_allow_html=True,
                 )
 
-            # Built without blank/whitespace-only lines: Markdown ends an HTML
-            # block at a blank line and renders later indented lines as code.
-            st.markdown(
-                '<div class="section-block">'
-                '<div class="section-header">'
-                f'<span class="section-num">{idx:02d}</span>'
-                f'<span class="section-title">{section_title}</span>'
-                f'{conf_badge_html}'
-                '</div>'
-                f'<div class="section-body">{body_html}</div>'
-                f'{guidance_html}'
-                '</div>',
-                unsafe_allow_html=True,
-            )
+        with tab_evidence:
+            # ── Evidence consensus ─────────────────────────────────────────────────
 
-        st.markdown('<hr class="if-rule">', unsafe_allow_html=True)
-
-        # ── Evidence review ────────────────────────────────────────────────────
-
-        if report.fact_check:
-            st.markdown('<div class="if-eyebrow">Evidence Review</div>', unsafe_allow_html=True)
-
-            conf     = report.fact_check.overall_confidence
-            conf_css = {"High":"confidence-high","Medium":"confidence-medium","Low":"confidence-low"}.get(conf,"confidence-medium")
-            results  = report.fact_check.results
-            n_sup    = sum(1 for r in results if r.verdict == "SUPPORTED")
-            n_unv    = sum(1 for r in results if r.verdict == "UNVERIFIABLE")
-            n_uns    = sum(1 for r in results if r.verdict == "UNSUPPORTED")
-
-            st.markdown(
-                f"""<div class="evidence-header">
-                    <span class="confidence-badge {conf_css}">{conf} Confidence</span>
-                    <span class="verdict-tally">
-                        <span class="tally-supported">{n_sup} Supported</span> &nbsp;·&nbsp;
-                        <span class="tally-unverifiable">{n_unv} Unverifiable</span> &nbsp;·&nbsp;
-                        <span class="tally-unsupported">{n_uns} Unsupported</span>
-                    </span>
-                </div>""",
-                unsafe_allow_html=True,
-            )
-
-            vdict = {"SUPPORTED":"vl-supported","UNVERIFIABLE":"vl-unverifiable","UNSUPPORTED":"vl-unsupported"}
-            for fc in results:
+            if report.consensus:
+                cs       = report.consensus
+                relevant = cs.supporting + cs.mixed + cs.contradicting
+                cs_css   = (
+                    "confidence-high" if "support" in cs.verdict.lower()
+                    else "confidence-low" if "opposition" in cs.verdict.lower()
+                    else "confidence-medium"
+                )
+                bar_html = "".join(
+                    f'<span class="{css}" style="width:{100 * n / relevant:.1f}%"></span>'
+                    for css, n in (("lean-s", cs.supporting), ("lean-m", cs.mixed), ("lean-c", cs.contradicting))
+                    if relevant and n
+                )
+                caveats_html = "".join(f"<li>{html.escape(c)}</li>" for c in cs.caveats)
+                st.markdown('<div class="if-eyebrow">Evidence Consensus</div>', unsafe_allow_html=True)
                 st.markdown(
-                    f"""<div class="claim-card">
-                        <div class="claim-verdict-row">
-                            <span class="verdict-label {vdict.get(fc.verdict,'vl-unverifiable')}">{fc.verdict}</span>
-                        </div>
-                        <div class="claim-text">{fc.claim}</div>
-                        <div class="claim-explanation">{fc.explanation}</div>
+                    '<div class="claim-card">'
+                    '<div class="rms-label">Claim the sources were read against</div>'
+                    f'<div class="claim-text" style="font-size:0.95rem;">{html.escape(cs.claim)}</div>'
+                    '<div class="evidence-header" style="margin:0.8rem 0 0.6rem 0;">'
+                    f'<span class="confidence-badge {cs_css}">{html.escape(cs.verdict)}</span>'
+                    '<span class="verdict-tally">'
+                    f'<span class="tally-supported">{cs.supporting} support</span> &nbsp;·&nbsp; '
+                    f'<span class="tally-unverifiable">{cs.mixed} mixed</span> &nbsp;·&nbsp; '
+                    f'<span class="tally-unsupported">{cs.contradicting} contradict</span>'
+                    '</span>'
+                    '</div>'
+                    f'<div class="lean-bar">{bar_html}</div>'
+                    f'<div class="claim-text">{html.escape(cs.summary)}</div>'
+                    + (f'<ul class="claim-explanation" style="font-style:normal;padding-left:1.1rem;">{caveats_html}</ul>' if caveats_html else "")
+                    + f'<div class="claim-explanation">{relevant} of the {cs.considered} sources read addressed this claim '
+                    '(judged from short excerpts). It shows how these sources lean; it is not a systematic review.</div>'
+                    '</div>',
+                    unsafe_allow_html=True,
+                )
+                if cs.sources:
+                    with st.expander("Which sources lean which way"):
+                        for item in cs.sources:
+                            st.markdown(
+                                f'<div class="source-meta"><b>{html.escape(item.stance)}</b> &nbsp;·&nbsp; '
+                                f'<a href="{html.escape(item.url)}" target="_blank" rel="noopener noreferrer">{html.escape(item.title)}</a></div>',
+                                unsafe_allow_html=True,
+                            )
+                st.markdown('<hr class="if-rule">', unsafe_allow_html=True)
+
+            # ── Evidence review ────────────────────────────────────────────────────
+
+            if report.fact_check:
+                st.markdown('<div class="if-eyebrow">Evidence Review</div>', unsafe_allow_html=True)
+
+                conf     = report.fact_check.overall_confidence
+                conf_css = {"High":"confidence-high","Medium":"confidence-medium","Low":"confidence-low"}.get(conf,"confidence-medium")
+                results  = report.fact_check.results
+                n_sup    = sum(1 for r in results if r.verdict == "SUPPORTED")
+                n_unv    = sum(1 for r in results if r.verdict == "UNVERIFIABLE")
+                n_uns    = sum(1 for r in results if r.verdict == "UNSUPPORTED")
+
+                st.markdown(
+                    f"""<div class="evidence-header">
+                        <span class="confidence-badge {conf_css}">{conf} Confidence</span>
+                        <span class="verdict-tally">
+                            <span class="tally-supported">{n_sup} Supported</span> &nbsp;·&nbsp;
+                            <span class="tally-unverifiable">{n_unv} Unverifiable</span> &nbsp;·&nbsp;
+                            <span class="tally-unsupported">{n_uns} Unsupported</span>
+                        </span>
                     </div>""",
                     unsafe_allow_html=True,
                 )
 
-            st.markdown('<hr class="if-rule">', unsafe_allow_html=True)
-
-        # ── Consistency check ──────────────────────────────────────────────────
-
-        if report.contradiction_report:
-            cr      = report.contradiction_report
-            cr_css  = {"High":"confidence-high","Medium":"confidence-medium","Low":"confidence-low"}.get(cr.consistency_score,"confidence-medium")
-
-            st.markdown('<div class="if-eyebrow">Consistency Check</div>', unsafe_allow_html=True)
-            st.markdown(
-                f"""<div class="evidence-header">
-                    <span class="confidence-badge {cr_css}">{cr.consistency_score} Consistency</span>
-                    <span class="verdict-tally">{len(cr.contradictions)} contradiction(s) found</span>
-                </div>""",
-                unsafe_allow_html=True,
-            )
-
-            if not cr.contradictions:
-                st.markdown(
-                    '<div class="claim-card"><div class="tally-supported" style="font-size:0.85rem;">'
-                    'No contradictions detected across sections.</div></div>',
-                    unsafe_allow_html=True,
-                )
-            for c in cr.contradictions:
-                st.markdown(
-                    f"""<div class="claim-card">
-                        <div style="display:flex;gap:1.5rem;flex-wrap:wrap;">
-                            <div style="flex:1;min-width:240px;">
-                                <div class="rms-label">{html.escape(c.section_a)}</div>
-                                <div class="claim-text">{html.escape(c.claim_a)}</div>
+                vdict = {"SUPPORTED":"vl-supported","UNVERIFIABLE":"vl-unverifiable","UNSUPPORTED":"vl-unsupported"}
+                for fc in results:
+                    st.markdown(
+                        f"""<div class="claim-card">
+                            <div class="claim-verdict-row">
+                                <span class="verdict-label {vdict.get(fc.verdict,'vl-unverifiable')}">{fc.verdict}</span>
                             </div>
-                            <div style="flex:1;min-width:240px;">
-                                <div class="rms-label">{html.escape(c.section_b)}</div>
-                                <div class="claim-text">{html.escape(c.claim_b)}</div>
-                            </div>
-                        </div>
-                        <div class="claim-explanation">{html.escape(c.explanation)}</div>
+                            <div class="claim-text">{fc.claim}</div>
+                            <div class="claim-explanation">{fc.explanation}</div>
+                        </div>""",
+                        unsafe_allow_html=True,
+                    )
+
+                st.markdown('<hr class="if-rule">', unsafe_allow_html=True)
+
+            # ── Consistency check ──────────────────────────────────────────────────
+
+            if report.contradiction_report:
+                cr      = report.contradiction_report
+                cr_css  = {"High":"confidence-high","Medium":"confidence-medium","Low":"confidence-low"}.get(cr.consistency_score,"confidence-medium")
+
+                st.markdown('<div class="if-eyebrow">Consistency Check</div>', unsafe_allow_html=True)
+                st.markdown(
+                    f"""<div class="evidence-header">
+                        <span class="confidence-badge {cr_css}">{cr.consistency_score} Consistency</span>
+                        <span class="verdict-tally">{len(cr.contradictions)} contradiction(s) found</span>
                     </div>""",
                     unsafe_allow_html=True,
                 )
 
-            st.markdown('<hr class="if-rule">', unsafe_allow_html=True)
+                if not cr.contradictions:
+                    st.markdown(
+                        '<div class="claim-card"><div class="tally-supported" style="font-size:0.85rem;">'
+                        'No contradictions detected across sections.</div></div>',
+                        unsafe_allow_html=True,
+                    )
+                for c in cr.contradictions:
+                    st.markdown(
+                        f"""<div class="claim-card">
+                            <div style="display:flex;gap:1.5rem;flex-wrap:wrap;">
+                                <div style="flex:1;min-width:240px;">
+                                    <div class="rms-label">{html.escape(c.section_a)}</div>
+                                    <div class="claim-text">{html.escape(c.claim_a)}</div>
+                                </div>
+                                <div style="flex:1;min-width:240px;">
+                                    <div class="rms-label">{html.escape(c.section_b)}</div>
+                                    <div class="claim-text">{html.escape(c.claim_b)}</div>
+                                </div>
+                            </div>
+                            <div class="claim-explanation">{html.escape(c.explanation)}</div>
+                        </div>""",
+                        unsafe_allow_html=True,
+                    )
+
+
+            if not report.fact_check and not report.contradiction_report and not report.consensus:
+                st.caption("No evidence review is available for this report.")
+
+        # ── Papers: study details of every paper the run collected ────────────
+
+        with tab_papers:
+            extracted = report.paper_extracts.papers if report.paper_extracts else []
+            if not extracted:
+                st.caption(
+                    "No paper table for this report. It is built when a run collects at least two "
+                    "academic papers (turn on \"Include academic papers\")."
+                )
+            else:
+                st.markdown(
+                    f'<div class="if-eyebrow">Paper Table &nbsp;—&nbsp; {len(extracted)} papers</div>',
+                    unsafe_allow_html=True,
+                )
+                rows_html = ""
+                for paper in extracted:
+                    who = ", ".join(paper.authors[:2]) + (" et al." if len(paper.authors) > 2 else "")
+                    meta = " · ".join(html.escape(str(bit)) for bit in (who, paper.venue, paper.year) if bit)
+                    level_css = {"High": "confidence-high", "Moderate": "confidence-medium"}.get(paper.evidence_level, "level-neutral")
+                    rows_html += (
+                        '<tr>'
+                        f'<td><a href="{html.escape(paper.url)}" target="_blank" rel="noopener noreferrer">{html.escape(paper.title)}</a>'
+                        f'<div class="paper-meta">{meta}</div></td>'
+                        f'<td>{html.escape(paper.study_design)}<br>'
+                        f'<span class="confidence-badge {level_css}">{html.escape(paper.evidence_level)}</span></td>'
+                        f'<td>{html.escape(paper.sample_size)}</td>'
+                        f'<td>{html.escape(paper.key_finding)}</td>'
+                        f'<td>{html.escape(paper.limitation)}</td>'
+                        '</tr>'
+                    )
+                st.markdown(
+                    '<div class="paper-table-wrap"><table class="paper-table">'
+                    '<thead><tr><th>Paper</th><th>Design / level</th><th>Sample</th><th>Key finding</th><th>Limitation</th></tr></thead>'
+                    f'<tbody>{rows_html}</tbody></table></div>',
+                    unsafe_allow_html=True,
+                )
+                st.caption(
+                    "Design, sample, finding and limitation were read from each abstract by the model. "
+                    "The level is a rule of thumb from the study type only, not a quality review."
+                )
+                csv_buffer = io.StringIO()
+                writer = csv.writer(csv_buffer)
+                writer.writerow(["Title", "Authors", "Year", "Venue", "Study design", "Evidence level", "Sample size", "Key finding", "Limitation", "URL"])
+                for paper in extracted:
+                    writer.writerow([paper.title, "; ".join(paper.authors), paper.year or "", paper.venue or "",
+                                     paper.study_design, paper.evidence_level, paper.sample_size,
+                                     paper.key_finding, paper.limitation, paper.url])
+                st.download_button(
+                    label="Download table (CSV)",
+                    data=csv_buffer.getvalue().encode("utf-8-sig"),
+                    file_name="insightforge_paper_table.csv",
+                    mime="text/csv",
+                )
 
         # ── Sources ────────────────────────────────────────────────────────────
 
-        st.markdown(f'<div class="if-eyebrow">Sources &nbsp;—&nbsp; {sources_total} retrieved</div>', unsafe_allow_html=True)
+        with tab_sources:
+            st.markdown(f'<div class="if-eyebrow">Sources &nbsp;—&nbsp; {sources_total} retrieved</div>', unsafe_allow_html=True)
 
-        if report.source_diversity:
-            sd     = report.source_diversity
-            sd_css = {"High":"confidence-high","Medium":"confidence-medium","Low":"confidence-low"}.get(sd.diversity_score,"confidence-medium")
-            st.markdown(
-                f"""<div class="evidence-header">
-                    <span class="confidence-badge {sd_css}">{sd.diversity_score} Diversity</span>
-                    <span class="verdict-tally">
-                        Academic: {sd.academic} &nbsp;·&nbsp; News: {sd.news} &nbsp;·&nbsp;
-                        Industry: {sd.industry} &nbsp;·&nbsp; Gov/Edu: {sd.government} &nbsp;·&nbsp;
-                        Other: {sd.other}
-                    </span>
-                    <span class="verdict-tally">Dominant: {sd.dominant_type}</span>
-                </div>""",
-                unsafe_allow_html=True,
-            )
-
-        seen: set = set()
-        idx = 1
-        for section in document.sections:
-            for source in section.sources:
-                key = str(source.url)
-                if key in seen:
-                    continue
-                seen.add(key)
-                try:
-                    from urllib.parse import urlparse
-                    domain = urlparse(key).netloc.lstrip("www.")
-                except Exception:
-                    domain = key
-                score_html = f'<span class="source-score">{source.score:.2f}</span>' if source.score is not None else ""
+            if report.source_diversity:
+                sd     = report.source_diversity
+                sd_css = {"High":"confidence-high","Medium":"confidence-medium","Low":"confidence-low"}.get(sd.diversity_score,"confidence-medium")
                 st.markdown(
-                    f"""<div class="source-item">
-                        <span class="source-num">{idx:02d}</span>
-                        <div class="source-body">
-                            <a class="source-title" href="{source.url}" target="_blank" rel="noopener noreferrer">{source.title}</a>
-                            <div class="source-domain">{domain}</div>
-                        </div>
-                        {score_html}
+                    f"""<div class="evidence-header">
+                        <span class="confidence-badge {sd_css}">{sd.diversity_score} Diversity</span>
+                        <span class="verdict-tally">
+                            Academic: {sd.academic} &nbsp;·&nbsp; News: {sd.news} &nbsp;·&nbsp;
+                            Industry: {sd.industry} &nbsp;·&nbsp; Gov/Edu: {sd.government} &nbsp;·&nbsp;
+                            Other: {sd.other}
+                        </span>
+                        <span class="verdict-tally">Dominant: {sd.dominant_type}</span>
                     </div>""",
                     unsafe_allow_html=True,
                 )
-                idx += 1
+
+            file_stem = "insightforge_" + (re.sub(r"[^A-Za-z0-9]+", "_", plan.topic)[:40].strip("_") or "report")
+            st.download_button(
+                label="Download references (BibTeX)",
+                data=export_bibtex(document, accessed_on).encode("utf-8"),
+                file_name=f"{file_stem}.bib",
+                mime="text/plain",
+            )
+
+            seen: set = set()
+            idx = 1
+            for section in document.sections:
+                for source in section.sources:
+                    key = str(source.url)
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    host   = urlparse(key).hostname or key
+                    domain = host[4:] if host.startswith("www.") else host
+
+                    # Papers carry real bibliographic details; web pages do not.
+                    meta_bits = []
+                    if source.authors:
+                        meta_bits.append(html.escape(", ".join(source.authors[:3]) + (" et al." if len(source.authors) > 3 else "")))
+                    meta_bits += [html.escape(str(bit)) for bit in (source.venue, source.year) if bit]
+                    if source.pdf_url:
+                        meta_bits.append(f'<a href="{html.escape(source.pdf_url)}" target="_blank" rel="noopener noreferrer">Free PDF</a>')
+                    meta_html = f'<div class="source-meta">{" · ".join(meta_bits)}</div>' if meta_bits else ""
+
+                    if source.cited_by is not None:
+                        side_html = f'<span class="source-score">cited by {source.cited_by}</span>'
+                    elif source.score is not None:
+                        side_html = f'<span class="source-score">{source.score:.2f}</span>'
+                    else:
+                        side_html = ""
+
+                    st.markdown(
+                        '<div class="source-item">'
+                        f'<span class="source-num">{idx:02d}</span>'
+                        '<div class="source-body">'
+                        f'<a class="source-title" href="{html.escape(key)}" target="_blank" rel="noopener noreferrer">{html.escape(source.title)}</a>'
+                        f'{meta_html}'
+                        f'<div class="source-domain">{html.escape(domain)}</div>'
+                        '</div>'
+                        f'{side_html}'
+                        '</div>',
+                        unsafe_allow_html=True,
+                    )
+                    idx += 1
+
+        # ── Source map ─────────────────────────────────────────────────────────
+
+        with tab_map:
+            st.markdown(
+                '<div class="export-sub">Each section is linked to the sources it used. '
+                'An arrow between two papers means one cites the other.</div>',
+                unsafe_allow_html=True,
+            )
+            try:
+                graph_html = generate_knowledge_graph_html(document, classify=classify_source)
+                # st.iframe replaces components.html in newer Streamlit versions.
+                if hasattr(st, "iframe"):
+                    st.iframe(graph_html, height=600)
+                else:
+                    components.html(graph_html, height=600)
+            except Exception:
+                logger.exception("Source map could not be built.")
+                st.caption("The source map could not be built for this report.")
+
+        # ── Ask: follow-up questions answered from this report only ───────────
+
+        with tab_ask:
+            QA_LIMIT = 10
+            qa_key = f"{report.title}|{len(report.markdown)}"
+            qa = st.session_state.get("qa")
+            if not qa or qa["key"] != qa_key:
+                qa = st.session_state["qa"] = {"key": qa_key, "turns": []}
+
+            st.markdown(
+                '<div class="export-sub">Ask about this report. Answers come only from the report and its '
+                'sources; numbers in square brackets are the source numbers from the Sources tab.</div>',
+                unsafe_allow_html=True,
+            )
+            with st.form("qa_form", clear_on_submit=True):
+                question = st.text_input(
+                    "Question", key="qa_question",
+                    placeholder="e.g. What is the strongest evidence in this report?",
+                    label_visibility="collapsed",
+                )
+                asked = st.form_submit_button("Ask →", disabled=len(qa["turns"]) >= QA_LIMIT)
+
+            if asked and question.strip():
+                question = question.strip()
+                if any(turn["question"].lower() == question.lower() for turn in qa["turns"]):
+                    st.caption("You already asked this. The answer is below.")
+                else:
+                    try:
+                        with st.spinner("Reading the report and its sources..."):
+                            result = QAAgent().answer(question, report, document, qa["turns"])
+                        qa["turns"].append({"question": question, **result})
+                    except Exception as exc:
+                        logger.exception("Follow-up question failed.")
+                        st.error(friendly_error(exc, "The question could not be answered."))
+
+            st.caption(f"{QA_LIMIT - len(qa['turns'])} of {QA_LIMIT} questions left for this report.")
+
+            numbered_sources = unique_sources(document)
+            for turn in reversed(qa["turns"]):
+                cited_html = " &nbsp;·&nbsp; ".join(
+                    f'[{n}] <a href="{html.escape(str(numbered_sources[n - 1].url))}" target="_blank" '
+                    f'rel="noopener noreferrer">{html.escape(numbered_sources[n - 1].title[:70])}</a>'
+                    for n in turn["sources"] if 1 <= n <= len(numbered_sources)
+                )
+                note_html = "" if turn["covered"] else (
+                    '<div class="claim-verdict-row"><span class="verdict-label vl-unverifiable">'
+                    'Not covered by this report</span></div>'
+                )
+                st.markdown(
+                    '<div class="claim-card">'
+                    f'<div class="rms-label">{html.escape(turn["question"])}</div>'
+                    f'{note_html}'
+                    f'<div class="claim-text" style="margin-top:0.4rem;">{html.escape(turn["answer"])}</div>'
+                    + (f'<div class="source-meta">{cited_html}</div>' if cited_html else "")
+                    + '</div>',
+                    unsafe_allow_html=True,
+                )

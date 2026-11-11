@@ -1,0 +1,52 @@
+title,url,status,http,title_match
+What is NISQ computing? Pros and cons | TechTarget,https://www.techtarget.com/news/What-is-NISQ-computing-Pros-and-cons/846881,OK,200,1.00
+What Is NISQ? Quantum Computing & Applications,https://www.quera.com/glossary/nisq,OK,200,1.00
+Advances in Quantum Computation in NISQ Era,https://www.mdpi.com/1099-4300/27/10/1074,BLOCKED,403,
+What Is NISQ Quantum Computing: The Current Era of Quantum Machines,https://thequantuminsider.com/2026/08/21/what-is-nisq-quantum-computing-guide,OK,200,1.00
+Architecting Noisy Intermediate-Scale Quantum Computers,https://mrmgroup.cs.princeton.edu/papers/pmurali-toppicks20.pdf,OK_NOT_HTML,200,
+Surface Code Quantum Error Correction,https://postquantum.com/quantum-computing/surface-code-qec,OK,200,1.00
+Quantum error correction below the surface code threshold,https://arxiv.org/html/2408.13687v1,OK,200,1.00
+Dynamic surface codes open new avenues for quantum error correction,https://research.google/blog/dynamic-surface-codes-open-new-avenues-for-quantum-error-correction,OK,200,1.00
+IonQ | Demystifying Logical Qubits and Fault Tolerance,https://www.ionq.com/blog/demystifying-logical-qubits-and-fault-tolerance,OK,200,1.00
+Topological Qubits: The Promise and the Evidence,https://quantumexplainer.com/topological-qubits,OK,200,1.00
+Algebraic Topology Principles behind Topological Quantum Error Correction,https://arxiv.org/html/2505.06082v1,OK,200,1.00
+Topological Qubits: Error Protection Through Physics,https://entangledfuture.com/learn/topological-qubits,OK,200,1.00
+Quantum error correction below the surface code threshold | Nature,https://www.nature.com/articles/s41586-024-08449-y,OK,200,1.00
+Suppressing quantum errors by scaling a surface code logical qubit,https://research.google/blog/suppressing-quantum-errors-by-scaling-a-surface-code-logical-qubit,OK,200,1.00
+Superconducting qubits in the millions: The potential and limitations of modularity | Phys. Rev. Applied,https://link.aps.org/doi/10.1103/k3d5-v43c,BLOCKED,403,
+"In a historic milestone, Azure Quantum demonstrates formerly elusive physics needed to build scalable topological qubits - Source",https://news.microsoft.com/source/features/innovation/azure-quantum-majorana-topological-qubit,OK,200,1.00
+Microsoft Quantum Chip: Majorana-1 and the Case for Topological Qubits,https://www.bluequbit.io/blog/microsoft-quantum-chip,OK,200,1.00
+What Is Topological Qubit? Advantages & How It Worls,https://www.quera.com/glossary/topological-qubit,OK,200,1.00
+Fault-tolerant interfaces for modular quantum computing on diverse qubit platforms | Phys. Rev. Research,https://link.aps.org/doi/10.1103/ds45-fm9n,BLOCKED,403,
+On the Impact of Classical and Quantum Communication Networks Upon Modular Quantum Computing Architecture System Performance,https://arxiv.org/html/2507.08378v1,OK,200,1.00
+Quantum Computing Companies Focus on Modular Set Ups - IEEE Spectrum,https://spectrum.ieee.org/quantum-computers,OK,200,1.00
+Cryogenic III-V and Nb electronics integrated on silicon for large-scale quantum computing platforms | Nature Communications,https://www.nature.com/articles/s41467-024-55077-1,OK,200,1.00
+Cryogenic Control Systems,https://www.quantum-machines.co/products/cryogenic-control-systems,BLOCKED,403,
+Computational Complexity - Quantum Computing Explained,https://www.quandela.com/resources/quantum-computing-glossary/computational-complexity,OK,200,1.00
+[PDF] The complexity of NISQ - Caltech Authors,https://authors.library.caltech.edu/records/56mnd-s7z51/files/s41467-023-41217-6.pdf,OK_NOT_HTML,200,
+Quantum Computational Complexity vs Classical Complexity: A Statistical Comprehensive Analysis of Unsolved Problems and Identification of Key Challenges,https://arxiv.org/html/2312.14075v5,OK,200,1.00
+computational complexity - What are the strongest arguments for a genuine quantum computing advantage? - MathOverflow,https://mathoverflow.net/questions/410380/what-are-the-strongest-arguments-for-a-genuine-quantum-computing-advantage,BLOCKED,403,
+Quantum Compiler Design for Fault-Tolerant Quantum Computing,https://arxiv.org/html/2609.17465v1,OK,200,1.00
+What Is Fault-tolerant Computing? How It Works & Benefits,https://www.quera.com/glossary/fault-tolerant-computing,OK,200,1.00
+"Algorithms, Protocols and Architectures for Early Fault Tolerance",https://www.nature.com/collections/icffgjdggg,OK,200,1.00
+Complexity-Theoretic Foundations of Quantum Supremacy Experiments,https://drops.dagstuhl.de/entities/document/10.4230/LIPIcs.CCC.2017.22,OK,200,1.00
+The Problem with “Quantum Supremacy” | WisdomTree,https://www.wisdomtree.com/us/insights/blog/the-problem-with-quantum-supremacy,BLOCKED,403,
+Post-quantum cryptography | NIST,https://www.nist.gov/pqc,OK,200,1.00
+Post-Quantum Cryptography: A Look At How To Withstand Quantum Computer Cyber Attacks - CB Insights Research,https://www.cbinsights.com/research/post-quantum-cryptography,OK,200,1.00
+Quantum Computing - How it Changes Encryption as We Know It | Division of Information Technology,https://it.umd.edu/security-privacy-audit-risk-and-compliance-services-sparcs/topic-week/quantum-computing-how-it-changes-encryption-we-know-it,OK,200,1.00
+Proton Mail introduces post-quantum encryption | Proton,https://proton.me/blog/introducing-post-quantum-encryption,OK,200,1.00
+How effective is quantum computing against elliptic curve cryptography?,https://crypto.stackexchange.com/questions/59770/how-effective-is-quantum-computing-against-elliptic-curve-cryptography,BLOCKED,403,
+Post-quantum cryptography: Lattice-based cryptography,https://www.redhat.com/en/blog/post-quantum-cryptography-lattice-based-cryptography,OK,200,1.00
+SEALSQ and Lattice Collaborate to Deliver Unified TPM-FPGA Architecture for Post-Quantum Security | Markets Insider,https://markets.businessinsider.com/news/stocks/sealsq-and-lattice-collaborate-to-deliver-unified-tpm-fpga-architecture-for-post-quantum-security-1035840146,OK,200,1.00
+Why is lattice-based cryptography believed to be hard against quantum computer?,https://crypto.stackexchange.com/questions/50856/why-is-lattice-based-cryptography-believed-to-be-hard-against-quantum-computer,BLOCKED,403,
+Quantum Key Distribution VS Post Quantum Cryptography,https://utimaco.com/news/blog-posts/quantum-key-distribution-vs-post-quantum-cryptography,OK,200,1.00
+Classical vs. Quantum vs. Post-Quantum Cryptography | Enterprise | Quantropi,https://www.quantropi.com/differences-between-classical-quantum-post-quantum-cryptography,OK,200,1.00
+National Security Agency/Central Security Service > Cybersecurity > Quantum Key Distribution (QKD) and Quantum Cryptography QC,https://www.nsa.gov/Cybersecurity/Quantum-Key-Distribution-QKD-and-Quantum-Cryptography-QC,BLOCKED,403,
+"Quantinuum Unveils Accelerated Roadmap to Achieve Universal, Fully Fault-Tolerant Quantum Computing by 2030",https://www.quantinuum.com/press-releases/quantinuum-unveils-accelerated-roadmap-to-achieve-universal-fault-tolerant-quantum-computing-by-2030,OK,200,1.00
+"Quantinuum Unveils Accelerated Roadmap to Achieve Universal, Fault-Tolerant Quantum Computing by 2030",https://www.prnewswire.com/in/news-releases/quantinuum-unveils-accelerated-roadmap-to-achieve-universal-fault-tolerant-quantum-computing-by-2030-302243831.html,OK,200,1.00
+IonQ | Roadmap,https://www.ionq.com/roadmap,OK,200,1.00
+IBM lays out clear path to fault-tolerant quantum computing | IBM Quantum Computing Blog,https://www.ibm.com/quantum/blog/large-scale-ftqc,OK,200,1.00
+Forecast for Quantum Computing Still Looks Bright | BCG,https://www.bcg.com/publications/2024/long-term-forecast-for-quantum-computing-still-looks-bright,BLOCKED,403,
+NISQ (Noisy Intermediate-Scale Quantum Computing) Explained,https://www.quandela.com/resources/quantum-computing-glossary/nisq-noisy-intermediate-scale-quantum-computing,OK,200,1.00
+From NISQ to ISQ | PennyLane Blog,https://pennylane.ai/blog/2023/06/from-nisq-to-isq,OK,200,1.00
+Microsoft's Topological Qubit Claims Create Mixed Reactions - IEEE Spectrum,https://spectrum.ieee.org/topological-qubit,OK,200,1.00
