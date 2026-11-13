@@ -2,8 +2,8 @@
 
 from unittest.mock import patch
 
-from agents.citation import CitationAgent
-from schemas.report import CitedClaim, FinalReport, _CitationResult
+from agents.citation import CitationAgent, _CitationResult
+from schemas.report import CitedClaim, FinalReport
 from schemas.research import ResearchDocument, ResearchSection
 from schemas.result import AgentResult
 from schemas.source import Source, SourceType
@@ -95,7 +95,7 @@ class TestCitationAgent:
                 source_type=SourceType.OTHER,
             ),
         ]
-        index = CitationAgent._format_sources_index(sources)
+        index = CitationAgent._format_sources_index(sources, max_sources=10)
         assert "[1]" in index
         assert "[2]" in index
         assert "https://a.com" in index

@@ -34,12 +34,12 @@ class ResearcherAgent(BaseAgent):
 
     Workflow (per section)
     ----------------------
-    1. Ask gemma2-9b-it to generate focused search queries.
+    1. Ask the LLM to generate focused search queries.
     2. Execute each query via WebSearchTool → Source objects.
     3. Enrich each source: attempt to fetch full page content via
        WebFetchTool; fall back to Tavily snippet if fetch fails.
     4. Deduplicate sources by URL.
-    5. Ask gemma2-9b-it to summarise the enriched content into prose.
+    5. Ask the LLM to summarise the enriched content into prose.
     6. Assemble a ResearchSection from the summary and sources.
 
     When an academic tool is given, papers for the section are fetched
@@ -212,7 +212,7 @@ class ResearcherAgent(BaseAgent):
         plan: ResearchPlan,
     ) -> SearchQueries:
         """
-        Ask gemma2-9b-it to generate focused search queries for one section.
+        Ask the LLM to generate focused search queries for one section.
         Uses _run_summariser_chain for higher TPM headroom.
         """
         # Query writing is the one LLM step with a code fallback, so give up on
@@ -318,7 +318,7 @@ class ResearcherAgent(BaseAgent):
         plan: ResearchPlan,
     ) -> SectionSummary:
         """
-        Ask gemma2-9b-it to synthesise sources into a prose summary.
+        Ask the LLM to synthesise sources into a prose summary.
 
         Uses _run_summariser_chain for higher TPM headroom.
         Falls back to a placeholder if no sources are available.

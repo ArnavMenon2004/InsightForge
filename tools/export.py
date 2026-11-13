@@ -15,6 +15,7 @@ from datetime import datetime
 from xml.sax.saxutils import escape as _x
 
 from schemas.report import FinalReport
+from tools.source_credibility import assess_source
 from utils.logger import logger
 
 
@@ -349,6 +350,65 @@ class PDFExporter:
                     )
                 )
 
+        rule = lambda: story.append(  # noqa: E731
+            HRFlowable(width="100%", thickness=0.5, color=colors.lightgrey)
+        )
+
+        # Reading path
+        from tools.reading_path import LEVELS, build_reading_path
+
+        steps = build_reading_path(document, report.paper_extracts)
+        if steps:
+            rule()
+            story.append(Paragraph("Reading Path", h2_style))
+            story.append(
+                Paragraph("Sources in the order a newcomer should read them (a guide, ordered by simple rules).", body_style)
+            )
+            level = 0
+            for step in steps:
+                if step.level != level:
+                    level = step.level
+                    story.append(Paragraph(f"<b>{level}. {_x(LEVELS[level][0])}</b>", body_style))
+                label = "Can cite" if step.badge == "green" else "Cite with care"
+                story.append(
+                    Paragraph(
+                        f"{step.number}. {_x(step.title)} <i>[{label}]</i><br/>{_x(step.why)}",
+                        body_style,
+                    )
+                )
+
+        # Study kit (present only if it was built from the Study tab)
+        kit = report.study_kit
+        if kit and kit.misconceptions:
+            rule()
+            story.append(Paragraph("Easy to Get Wrong", h2_style))
+            for m in kit.misconceptions:
+                refs = ", ".join(f"[{n}]" for n in m.source_numbers)
+                story.append(Paragraph(f"<b>A common belief:</b> {_x(m.myth)}", body_style))
+                story.append(
+                    Paragraph(
+                        f"<b>What the sources say:</b> {_x(m.reality)}" + (f" <i>(sources {refs})</i>" if refs else ""),
+                        body_style,
+                    )
+                )
+        if kit and kit.flashcards:
+            rule()
+            story.append(Paragraph("Flashcards", h2_style))
+            for card in kit.flashcards:
+                story.append(Paragraph(f"<b>Q:</b> {_x(card.front)}<br/><b>A:</b> {_x(card.back)}", body_style))
+        if kit and kit.quiz:
+            rule()
+            story.append(Paragraph("Practice Quiz", h2_style))
+            for n, q in enumerate(kit.quiz, start=1):
+                story.append(Paragraph(f"<b>{n}. {_x(q.question)}</b>", body_style))
+                for letter, option in zip("ABCD", q.options):
+                    story.append(Paragraph(f"&nbsp;&nbsp;{letter}. {_x(option)}", body_style))
+            story.append(Paragraph("<b>Answer key</b>", body_style))
+            for n, q in enumerate(kit.quiz, start=1):
+                story.append(
+                    Paragraph(f"{n}. {'ABCD'[q.correct_index]} — {_x(q.explanation)}", body_style)
+                )
+
         # References
         seen: set[str] = set()
         all_sources = []
@@ -379,7 +439,8 @@ class PDFExporter:
             for i, src in enumerate(all_sources, start=1):
                 story.append(
                     Paragraph(
-                        f"{i}. {_x(src.title)} — <i>{_x(str(src.url))}</i>",
+                        f"{i}. {_x(src.title)} — <i>{_x(str(src.url))}</i> "
+                        f"[{_x(assess_source(src).label)}: {_x(assess_source(src).kind)}]",
                         body_style,
                     )
                 )

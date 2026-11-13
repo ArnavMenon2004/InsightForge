@@ -1,6 +1,7 @@
 from pydantic import BaseModel, Field
 
 from schemas.research import StudentGuidance
+from schemas.study import StudyKit
 
 
 class CitedClaim(BaseModel):
@@ -212,4 +213,9 @@ class FinalReport(BaseModel):
     paper_extracts: PaperExtractionTable | None = Field(
         default=None,
         description="Paper table; None until the extraction step runs, empty if too few papers.",
+    )
+
+    study_kit: StudyKit | None = Field(
+        default=None,
+        description="Misconceptions, flashcards and quiz; None until built from the Study tab.",
     )

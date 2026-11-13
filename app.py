@@ -19,8 +19,8 @@ from agents.base_agent import BaseAgent
 from agents.claim_checker import ClaimCheckAgent
 from agents.paper_matrix import PaperMatrixAgent
 from agents.qa import QAAgent
+from agents.study import StudyAgent
 from config.settings import PPT_PAPER_CHAR_LIMIT
-from graphs.pipeline import _classify_source as classify_source
 from graphs.pipeline import pipeline
 from prompts.ppt import PPT_OUTLINE_PROMPT, SlideOutline
 from schemas.state import GraphState
@@ -28,9 +28,18 @@ from tools.export import PDFExporter
 from tools.knowledge_graph import generate_knowledge_graph_html
 from tools.reference_export import export_bibtex
 from tools.report_text import unique_sources
+from tools.source_credibility import assess_source, classify_source
 from tools.pdf_extractor import extract_paper, fit_to_limit
 from tools.ppt_checker import unverified_numbers
 from tools.ppt_generator import PPTGenerator
+from student_ui import (
+    STUDENT_CSS,
+    cite_badge_html,
+    cite_reason_html,
+    render_cite_summary,
+    render_reading_path,
+    render_study_kit,
+)
 from utils import library
 from utils.logger import logger
 
@@ -56,6 +65,15 @@ def friendly_error(error, prefix: str) -> str:
     logger.error(f"{prefix} {text}")
     return f"{prefix} {why}"
 
+def run_page_script(js: str) -> None:
+    """Run a small script against the page (Streamlit gives no way to scroll it)."""
+    markup = f"<script>{js}</script>"
+    try:
+        components.html(markup, height=0)
+    except Exception:
+        st.iframe(markup, height=1)  # components.html is being retired in newer Streamlit
+
+
 # ---------------------------------------------------------------------------
 # Page configuration
 # ---------------------------------------------------------------------------
@@ -73,6 +91,9 @@ st.set_page_config(
 st.markdown(
     """
     <style>
+    /* @import must stay the first rule: browsers ignore it after any other rule. */
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap');
+
     :root {
         --bg: #0c0c0e; --surface: #0f0f14; --surface-2: #111118;
         --border: #1c1c26; --border-strong: #2a2a3a;
@@ -80,7 +101,6 @@ st.markdown(
         --muted: #a0a0c0; --dim: #8888aa;
         --accent: #8f8fe0; --accent-border: #4a4a7a;
     }
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap');
 
     html, body, [class*="css"] { font-family: 'Inter', -apple-system, sans-serif; }
 
@@ -120,10 +140,6 @@ st.markdown(
 
     .sidebar-rule { border: none; border-top: 1px solid var(--border); margin: 1.2rem 0; }
 
-    .sys-tag {
-        font-family: 'JetBrains Mono', monospace; font-size: 0.75rem;
-        color: var(--text-soft); letter-spacing: 0.06em; padding: 0.2rem 0; display: block;
-    }
     .sidebar-version {
         font-family: 'JetBrains Mono', monospace; font-size: 0.72rem;
         color: var(--dim); letter-spacing: 0.1em; text-transform: uppercase; margin-top: 2rem;
@@ -353,6 +369,16 @@ st.markdown(
     .source-item a.source-title { color: var(--muted) !important; text-decoration: none !important; }
     .source-item a.source-title:hover { color: var(--text-strong) !important; }
 
+    /* Report tabs (the tab bar nested inside the Research tab) stay pinned to the
+       top of the page while the report scrolls, so switching view needs no scroll-up. */
+    [data-testid="stTabPanel"] [role="tablist"],
+    [data-baseweb="tab-panel"] [data-baseweb="tab-list"] {
+        position: sticky; top: 0; z-index: 50;
+        background-color: var(--bg); padding-top: 0.6rem;
+    }
+    #report-top { scroll-margin-top: 0.5rem; }
+    #report-tabs-top { scroll-margin-top: 0; }
+
     /* Phones */
     @media (max-width: 640px) {
         .block-container { padding-left: 1rem; padding-right: 1rem; padding-top: 1.5rem; }
@@ -370,6 +396,8 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
+
+st.markdown(STUDENT_CSS, unsafe_allow_html=True)
 
 # ---------------------------------------------------------------------------
 # Sidebar
@@ -408,6 +436,7 @@ with st.sidebar:
                 loaded = library.load_session(library_name, row["id"])
                 if loaded:
                     st.session_state["result"] = loaded
+                    st.session_state["scroll_to_report"] = True
                     st.session_state.pop("lib_confirm", None)
                     st.session_state.pop("resumed_note", None)
                 else:
@@ -427,8 +456,7 @@ with st.sidebar:
     st.markdown('<div class="if-eyebrow">Pipeline</div>', unsafe_allow_html=True)
 
     for num, name in [("01","Planner"),("02","Researcher"),("03","Writer"),("04","Fact Checker"),
-                      ("05","Citation"),("06","Consistency"),("07","Consensus"),("08","Paper Table"),
-                      ("09","Source Mix")]:
+                      ("05","Consistency"),("06","Consensus"),("07","Paper Table"),("08","Source Mix")]:
         st.markdown(
             f'<div class="pipe-stage"><span class="stage-num">{num}</span>'
             f'<span class="stage-dot">◦</span>{name}</div>',
@@ -436,13 +464,7 @@ with st.sidebar:
         )
 
     st.markdown('<hr class="sidebar-rule">', unsafe_allow_html=True)
-    st.markdown('<div class="if-eyebrow">System</div>', unsafe_allow_html=True)
-
-    for tag in ["LangGraph","LangChain","Gemini","Tavily","OpenAlex","arXiv","Pydantic"]:
-        st.markdown(f'<span class="sys-tag">{tag}</span>', unsafe_allow_html=True)
-
-    st.markdown('<hr class="sidebar-rule">', unsafe_allow_html=True)
-    st.markdown('<div class="sidebar-version">v0.9.0</div>', unsafe_allow_html=True)
+    st.markdown('<div class="sidebar-version">v0.10.2</div>', unsafe_allow_html=True)
 
 # ---------------------------------------------------------------------------
 # Tabs
@@ -791,7 +813,6 @@ with tab1:
         ("document",    "Research"),
         ("draft",       "Writing"),
         ("fact_check",  "Fact Check"),
-        ("report",      "Citation"),
         ("consistency", "Consistency"),
         ("consensus",   "Consensus"),
         ("extract",     "Paper Table"),
@@ -882,6 +903,7 @@ with tab1:
 
         logger.info("Pipeline completed successfully.")
         st.session_state["result"] = final_state
+        st.session_state["scroll_to_report"] = True
         st.session_state["resumed_note"] = final_state.get("resumed_sections") or 0
 
         if library.normalise_owner(library_name):
@@ -889,6 +911,7 @@ with tab1:
                 library_name, query, final_state["plan"], final_state["document"], final_state["report"]
             )
             if saved_id:
+                final_state["library_id"] = saved_id
                 st.rerun()  # so the new report shows in the sidebar library
             else:
                 st.warning("The report is shown below but could not be saved to your library.")
@@ -932,7 +955,18 @@ with tab1:
 
         confidence_val = report.fact_check.overall_confidence if report.fact_check else "—"
 
-        st.markdown('<div class="report-eyebrow">Research Report</div>', unsafe_allow_html=True)
+        st.markdown(
+            '<div id="report-top"></div><div class="report-eyebrow">Research Report</div>',
+            unsafe_allow_html=True,
+        )
+        if st.session_state.pop("scroll_to_report", False):
+            # Streamlit does not move the page when new content appears below, so a
+            # finished report was easy to miss. The script runs in a tiny frame and
+            # scrolls the page itself to the report's first line.
+            run_page_script(
+                "setTimeout(function(){var el=window.parent.document.getElementById('report-top');"
+                "if(el){el.scrollIntoView({behavior:'smooth',block:'start'});}},350);"
+            )
         st.markdown(f'<div class="report-title">{report.title}</div>', unsafe_allow_html=True)
         st.markdown(
             f"""<div class="report-meta-strip">
@@ -964,8 +998,9 @@ with tab1:
 
         st.markdown('<hr class="if-rule">', unsafe_allow_html=True)
 
-        tab_report, tab_evidence, tab_papers, tab_sources, tab_map, tab_ask = st.tabs(
-            ["Report", "Evidence", "Papers", "Sources", "Source Map", "Ask"]
+        st.markdown('<div id="report-tabs-top"></div>', unsafe_allow_html=True)
+        tab_report, tab_evidence, tab_study, tab_papers, tab_sources, tab_map, tab_ask = st.tabs(
+            ["Report", "Evidence", "Study", "Papers", "Sources", "Source Map", "Ask"]
         )
 
         with tab_report:
@@ -1166,6 +1201,34 @@ with tab1:
             if not report.fact_check and not report.contradiction_report and not report.consensus:
                 st.caption("No evidence review is available for this report.")
 
+        # ── Study: built on request, so a research run does not pay for it ─────
+
+        with tab_study:
+            kit = report.study_kit
+            if kit and (kit.misconceptions or kit.flashcards or kit.quiz):
+                render_study_kit(report, document)
+            else:
+                st.markdown(
+                    '<div class="export-sub">Turn this report into study material: points that are easy to get '
+                    'wrong, a flashcard deck and a 6-question quiz. It takes two model requests, so it is '
+                    'built only when you ask for it.</div>',
+                    unsafe_allow_html=True,
+                )
+                if st.button("Build Study Kit →", key="build_study_kit"):
+                    try:
+                        with st.spinner("Writing the flashcards, the quiz and the points to watch..."):
+                            updated = StudyAgent().run(report=report, document=document).data
+                        built = updated.study_kit
+                        if built.misconceptions or built.flashcards or built.quiz:
+                            final_state["report"] = updated
+                            library.update_report(library_name, final_state.get("library_id"), updated)
+                            st.rerun()
+                        else:
+                            st.error("The study kit could not be built just now. Please try again in a minute.")
+                    except Exception as exc:
+                        logger.exception("Study kit failed.")
+                        st.error(friendly_error(exc, "The study kit could not be built."))
+
         # ── Papers: study details of every paper the run collected ────────────
 
         with tab_papers:
@@ -1241,6 +1304,10 @@ with tab1:
                     unsafe_allow_html=True,
                 )
 
+            render_cite_summary(document)
+            with st.expander("Reading path: these sources in the order to read them"):
+                render_reading_path(report, document)
+
             file_stem = "insightforge_" + (re.sub(r"[^A-Za-z0-9]+", "_", plan.topic)[:40].strip("_") or "report")
             st.download_button(
                 label="Download references (BibTeX)",
@@ -1276,6 +1343,8 @@ with tab1:
                     else:
                         side_html = ""
 
+                    cred = assess_source(source)
+
                     st.markdown(
                         '<div class="source-item">'
                         f'<span class="source-num">{idx:02d}</span>'
@@ -1283,6 +1352,8 @@ with tab1:
                         f'<a class="source-title" href="{html.escape(key)}" target="_blank" rel="noopener noreferrer">{html.escape(source.title)}</a>'
                         f'{meta_html}'
                         f'<div class="source-domain">{html.escape(domain)}</div>'
+                        f'<div style="margin-top:0.35rem;">{cite_badge_html(cred)}</div>'
+                        f'{cite_reason_html(cred)}'
                         '</div>'
                         f'{side_html}'
                         '</div>',
@@ -1366,3 +1437,16 @@ with tab1:
                     + '</div>',
                     unsafe_allow_html=True,
                 )
+
+
+        # The tab bar stays pinned while a view scrolls. When another view is chosen
+        # from deep inside one, bring the page back to the top of the tabs so the new
+        # view starts at its beginning instead of somewhere in the middle.
+        run_page_script(
+            "(function(){var d=window.parent.document;"
+            "d.querySelectorAll('[data-testid=stTabPanel] [role=tablist] [role=tab]').forEach(function(tab){"
+            "if(tab.dataset.ifScroll){return;}tab.dataset.ifScroll='1';"
+            "tab.addEventListener('click',function(){setTimeout(function(){"
+            "var a=d.getElementById('report-tabs-top');"
+            "if(a&&a.getBoundingClientRect().top<0){a.scrollIntoView({block:'start'});}},80);});});})();"
+        )

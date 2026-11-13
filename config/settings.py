@@ -49,6 +49,11 @@ ACADEMIC_RESULTS_PER_SECTION: int = 3
 # so the section is written from them without making the prompt longer.
 ACADEMIC_SOURCES_IN_PROMPT: int = 2
 
+# The Citation step maps claims to sources, but nothing in the app, the PDF or
+# the Ask tab reads that mapping (the fact-check already names the source behind
+# each verdict). It is off to save one Gemini request per run; set True to run it.
+RUN_CITATION_STEP: bool = False
+
 # --- Source quality filter ---
 MIN_SOURCE_SCORE: float = 0.5
 

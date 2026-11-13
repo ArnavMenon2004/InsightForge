@@ -120,6 +120,7 @@ def load_session(owner: str, session_id: int) -> dict | None:
         if row is None:
             return None
         return {
+            "library_id": row["id"],
             "query": row["query"],
             "created_at": row["created_at"],
             "plan": ResearchPlan.model_validate_json(row["plan_json"]),
@@ -129,6 +130,22 @@ def load_session(owner: str, session_id: int) -> dict | None:
     except Exception:
         logger.exception(f"Library: could not load report {session_id}.")
         return None
+
+
+def update_report(owner: str, session_id: int | None, report) -> bool:
+    """Replace the stored report of a saved run (used when a study kit is added later)."""
+    if not session_id or not normalise_owner(owner):
+        return False
+    try:
+        with _connect() as conn:
+            cur = conn.execute(
+                "UPDATE research_sessions SET report_json = ? WHERE id = ? AND owner = ?",
+                (report.model_dump_json(), session_id, normalise_owner(owner)),
+            )
+            return cur.rowcount > 0
+    except Exception:
+        logger.exception(f"Library: could not update report {session_id}.")
+        return False
 
 
 def delete_session(owner: str, session_id: int) -> bool:

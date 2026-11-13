@@ -56,24 +56,14 @@ class TestWriterAgent:
         assert isinstance(result.data, FinalReport)
         assert result.data.title == "Quantum Computing Report"
 
-    def test_format_sections_joins_with_divider(self):
-        sections = [
-            ResearchSection(
-                title="A",
-                summary="Summary A.",
-                sources=[],
-            ),
-            ResearchSection(
-                title="B",
-                summary="Summary B.",
-                sources=[],
-            ),
-        ]
-        text = WriterAgent._format_sections(sections)
+    def test_assemble_markdown_joins_with_divider(self):
+        text = WriterAgent._assemble_markdown(
+            [("A", "Body A. More about A."), ("B", "Body B.")]
+        )
         assert "## A" in text
         assert "## B" in text
         assert "---" in text
-        assert "Summary A." in text
+        assert "Body A." in text
 
     def test_fact_check_and_citations_start_as_none(self):
         """FinalReport from WriterAgent should have null fact_check and citations."""
