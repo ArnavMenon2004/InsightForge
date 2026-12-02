@@ -27,7 +27,7 @@ class FactCheckResult(BaseModel):
     Outcome of the FactCheckerAgent for a single claim.
     """
 
-    claim: str = Field(description="The claim that was checked.")
+    claim: str = Field(description="The checked text, word for word from the report.")
 
     verdict: str = Field(
         description=(
@@ -40,6 +40,11 @@ class FactCheckResult(BaseModel):
 
     explanation: str = Field(
         description="Brief explanation of the verdict (one to two sentences)."
+    )
+
+    sources: list[int] = Field(
+        default_factory=list,
+        description="Numbers of the sources the verdict rests on.",
     )
 
 
@@ -57,8 +62,14 @@ class FactCheckReport(BaseModel):
     overall_confidence: str = Field(
         description=(
             "High, Medium, or Low — overall confidence in the report's "
-            "factual accuracy based on the proportion of supported claims."
+            "factual accuracy based on the proportion of supported claims. "
+            "Unclear when too few claims could be checked."
         )
+    )
+
+    left_out: int = Field(
+        default=0,
+        description="Claims the model returned that are not in the report, so they were not counted.",
     )
 
 

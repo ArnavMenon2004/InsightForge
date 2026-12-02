@@ -8,6 +8,7 @@ import csv
 import html
 import io
 import re
+import time
 from datetime import date
 from urllib.parse import urlparse
 
@@ -20,8 +21,7 @@ from agents.claim_checker import ClaimCheckAgent
 from agents.paper_matrix import PaperMatrixAgent
 from agents.qa import QAAgent
 from agents.study import StudyAgent
-from config.settings import PPT_PAPER_CHAR_LIMIT
-from graphs.pipeline import pipeline
+from config.settings import PPT_PAPER_CHAR_LIMIT, RESUME_HOURS
 from prompts.ppt import PPT_OUTLINE_PROMPT, SlideOutline
 from schemas.state import GraphState
 from tools.export import PDFExporter
@@ -29,7 +29,7 @@ from tools.knowledge_graph import generate_knowledge_graph_html
 from tools.reference_export import export_bibtex
 from tools.report_text import unique_sources
 from tools.source_credibility import assess_source, classify_source
-from tools.pdf_extractor import extract_paper, fit_to_limit
+from tools.pdf_extractor import extract_paper, find_year, fit_to_limit
 from tools.ppt_checker import unverified_numbers
 from tools.ppt_generator import PPTGenerator
 from student_ui import (
@@ -40,7 +40,7 @@ from student_ui import (
     render_reading_path,
     render_study_kit,
 )
-from utils import library
+from utils import checkpoint, library, research_jobs
 from utils.logger import logger
 
 
@@ -48,7 +48,11 @@ def friendly_error(error, prefix: str) -> str:
     """Turn a raw exception/error string into a short, user-readable message."""
     text = str(error)
     low = text.lower()
-    if "500 internal" in low or "internal error" in low:
+    if "perday" in low:
+        why = ("Gemini's free daily limit has been used up. It resets at midnight Pacific time "
+               "(1:30 PM in India). Finished sections are saved, so the same topic continues from "
+               "there after the reset.")
+    elif "500 internal" in low or "internal error" in low:
         why = ("Google's AI service hit a temporary internal error. "
                "Please try again in a minute or two.")
     elif "503" in text or "unavailable" in low or "high demand" in low:
@@ -72,6 +76,31 @@ def run_page_script(js: str) -> None:
         components.html(markup, height=0)
     except Exception:
         st.iframe(markup, height=1)  # components.html is being retired in newer Streamlit
+
+
+
+# Links this browser to its research run, so a reload, a lost connection or a
+# new tab finds the run again. The page address never contains the run's id.
+RUN_COOKIE = "insightforge_run"
+SHOW_ENDED_RUN_FOR = 60 * 60  # seconds; later, a new page starts empty
+
+
+def remember_run(job_id: str) -> None:
+    run_page_script(
+        f"window.parent.document.cookie='{RUN_COOKIE}={job_id}; path=/; max-age=43200; SameSite=Lax';"
+    )
+
+
+def current_job():
+    """This page's research run, or None."""
+    if "job_id" not in st.session_state:
+        # A new page (or a reconnection after the old one was forgotten).
+        job_id = st.context.cookies.get(RUN_COOKIE, "")
+        job = research_jobs.get(job_id)
+        if job and not job.running and time.time() - job.ended_at > SHOW_ENDED_RUN_FOR:
+            job_id = ""
+        st.session_state["job_id"] = job_id if job else ""
+    return research_jobs.get(st.session_state["job_id"])
 
 
 # ---------------------------------------------------------------------------
@@ -107,6 +136,9 @@ st.markdown(
     .stApp { background-color: var(--bg); color: var(--text); }
 
     #MainMenu, footer, header { visibility: hidden; }
+    /* Newer Streamlit puts the button that reopens the sidebar in the hidden header. */
+    [data-testid="stExpandSidebarButton"], [data-testid="stSidebarCollapsedControl"],
+    [data-testid="stSidebarCollapsedControl"] button { visibility: visible !important; }
     .block-container { padding-top: 2.5rem; padding-bottom: 4rem; max-width: 860px; }
 
     /* Sidebar */
@@ -464,7 +496,7 @@ with st.sidebar:
         )
 
     st.markdown('<hr class="sidebar-rule">', unsafe_allow_html=True)
-    st.markdown('<div class="sidebar-version">v0.10.2</div>', unsafe_allow_html=True)
+    st.markdown('<div class="sidebar-version">v0.11.0</div>', unsafe_allow_html=True)
 
 # ---------------------------------------------------------------------------
 # Tabs
@@ -585,13 +617,15 @@ with tab4:
                     readable, skipped = [], []
                     for pdf in matrix_files[: PaperMatrixAgent.MAX_PAPERS]:
                         try:
-                            text, title = extract_paper(PdfReader(pdf))
+                            reader = PdfReader(pdf)
+                            text, title = extract_paper(reader)
+                            year = find_year(reader)
                         except Exception:
-                            text, title = "", ""
+                            text, title, year = "", "", None
                         if len(text) < 500:
                             skipped.append(pdf.name)  # scanned or unreadable
                         else:
-                            readable.append({"file_name": pdf.name, "title": title, "text": text})
+                            readable.append({"file_name": pdf.name, "title": title, "text": text, "year": year})
                     if len(readable) < 2:
                         raise ValueError(
                             "Fewer than 2 of these PDFs contain readable text (they may be scanned images)."
@@ -806,6 +840,9 @@ with tab1:
     # Pipeline status
     # ---------------------------------------------------------------------------
 
+    # Messages and progress come and go inside this one container. If they were separate
+    # items above the report, its tabs would move and Streamlit would reset them to Report.
+    run_area           = st.container()
     status_placeholder = st.empty()
 
     PIPELINE_STAGES = [
@@ -859,62 +896,108 @@ with tab1:
     # Pipeline execution
     # ---------------------------------------------------------------------------
 
-    if run_button:
+    # The run has its own thread (utils/research_jobs.py); this page only watches
+    # it. Clicking anything, switching tabs or losing the connection cannot stop
+    # it or start it again.
 
-        if not query.strip():
-            st.error("Please enter a research topic.")
-            st.stop()
-
-        st.session_state.pop("result", None)
-        logger.info(
-            f"Pipeline started: '{query}' audience={audience_override} "
-            f"depth={depth_override} academic={use_academic}"
+    @st.fragment(run_every=2)
+    def show_running_job(job_id: str) -> None:
+        """Progress and the Terminate button. Refreshes itself, not the whole page."""
+        running = research_jobs.get(job_id)
+        if running is None or not running.running:
+            st.rerun()  # ended: draw the whole page again to show the result
+        done   = stages_done(running.state)
+        active = next((key for key, _ in PIPELINE_STAGES if key not in done), PIPELINE_STAGES[-1][0])
+        minutes = running.minutes
+        col_info, col_stop = st.columns([2.3, 1.7], vertical_alignment="center")
+        # As plain text: a topic may contain characters Markdown would style.
+        col_info.text(f"Topic: {running.inputs['query']}")
+        col_info.caption(
+            ("Started less than a minute ago. " if minutes < 1 else f"Running for {minutes} min. ")
+            + "It keeps going if you switch tabs or close this page, as long as the app stays open "
+            "and your computer stays awake."
         )
+        if col_stop.button("Terminate Research", key="terminate_research", use_container_width=True):
+            running.terminate()
+            st.rerun()
+        # Below the button, so Terminate stays in view on short screens.
+        st.markdown(render_pipeline_status(done, active), unsafe_allow_html=True)
 
-        status_placeholder.markdown(render_pipeline_status(set(), active="plan"), unsafe_allow_html=True)
+    job = current_job()
 
-        try:
-            initial_state: GraphState = {
-                "query": query, "audience": audience_override,
-                "depth": depth_override, "use_academic": use_academic,
-            }
-            final_state: GraphState   = initial_state.copy()
-            done_keys: set            = set()
-
-            for chunk in pipeline.stream(initial_state, stream_mode="values"):
-                final_state = chunk
-                done_keys   = stages_done(chunk)
-                active      = next((key for key, _ in PIPELINE_STAGES if key not in done_keys), None)
-                status_placeholder.markdown(render_pipeline_status(done_keys, active), unsafe_allow_html=True)
-                logger.info(f"Pipeline: done={done_keys} active={active}")
-
-        except Exception as exc:
-            logger.exception("Pipeline invocation failed.")
-            st.error(friendly_error(exc, "The research pipeline failed."))
-            st.stop()
-
-        if final_state.get("error"):
-            st.error(friendly_error(final_state["error"], "The research pipeline stopped."))
-            st.stop()
-
-        if not final_state.get("report"):
-            st.error("Pipeline completed but no report was produced.")
-            st.stop()
-
-        logger.info("Pipeline completed successfully.")
-        st.session_state["result"] = final_state
-        st.session_state["scroll_to_report"] = True
-        st.session_state["resumed_note"] = final_state.get("resumed_sections") or 0
-
-        if library.normalise_owner(library_name):
-            saved_id = library.save_session(
-                library_name, query, final_state["plan"], final_state["document"], final_state["report"]
-            )
-            if saved_id:
-                final_state["library_id"] = saved_id
-                st.rerun()  # so the new report shows in the sidebar library
+    with run_area:
+        if run_button:
+            if job and job.running:
+                st.warning(
+                    "Research is already in progress, so nothing was restarted. To research something "
+                    "else or start again, terminate it first."
+                )
+            elif not query.strip():
+                st.error("Please enter a research topic.")
             else:
+                inputs: GraphState = {
+                    "query": query.strip(), "audience": audience_override,
+                    "depth": depth_override, "use_academic": use_academic,
+                }
+                try:
+                    job = research_jobs.start(inputs, library_name)
+                except research_jobs.AlreadyRunning as running:
+                    # Most often a second tab of the same app: show the run already going.
+                    job = running.job
+                    st.session_state.pop("result", None)
+                    st.session_state["job_id"] = job.id
+                    st.info("This topic was already being researched, so this page now shows that run.")
+                else:
+                    logger.info(
+                        f"Research started: '{query}' audience={audience_override} "
+                        f"depth={depth_override} academic={use_academic}"
+                    )
+                    st.session_state.pop("result", None)
+                    st.session_state.pop("run_error", None)
+                    st.session_state["job_id"] = job.id
+
+        if job and job.running:
+            remember_run(job.id)
+            show_running_job(job.id)
+
+        elif job and job.status == research_jobs.DONE and st.session_state.get("shown_job") != job.id:
+            st.session_state["shown_job"] = job.id
+            st.session_state["scroll_to_report"] = True
+            st.session_state["resumed_note"] = job.state.get("resumed_sections") or 0
+            # The run saves its own report. This covers a library name typed after it started.
+            already_saved = job.library_id is not None
+            saved_id = job.save(library_name)
+            st.session_state["result"] = {**job.state, "library_id": saved_id}
+            if saved_id and not already_saved:
+                st.rerun()  # so the new report shows in the sidebar library
+            if library.normalise_owner(library_name) and not saved_id:
                 st.warning("The report is shown below but could not be saved to your library.")
+
+        elif job and job.status == research_jobs.FAILED and not st.session_state.get("result"):
+            if "run_error" not in st.session_state:
+                st.session_state["run_error"] = friendly_error(job.error, "The research stopped.")
+            st.error(st.session_state["run_error"])
+            if checkpoint.load_plan(job.key):
+                st.caption(
+                    f"Its progress is saved for {RESUME_HOURS} hours. Start the same topic with the same "
+                    "settings to continue from there."
+                )
+
+        elif job and job.status == research_jobs.TERMINATED and not st.session_state.get("result"):
+            has_progress = checkpoint.load_plan(job.key) is not None
+            st.info(
+                "Research terminated. No new requests will be sent, but one that was already sent may "
+                "still count towards your limit."
+                + (
+                    f" Its progress is saved for {RESUME_HOURS} hours: start the same topic with the same "
+                    "settings to continue, or clear the saved progress to start from the beginning."
+                    if has_progress else ""
+                )
+            )
+            if has_progress and st.button("Clear Saved Progress", key="clear_progress"):
+                if research_jobs.clear_progress(job):
+                    st.rerun()
+                st.warning("This topic is being researched again, so its progress was not cleared.")
 
     # Rendered from session state so the report survives reruns
     # (download clicks, widget changes, reconnects after a long run).
@@ -926,13 +1009,15 @@ with tab1:
 
         sources_total = len({str(s.url) for sec in document.sections for s in sec.sources})
 
-        status_placeholder.markdown(
-            render_pipeline_status({key for key, _ in PIPELINE_STAGES}),
-            unsafe_allow_html=True,
-        )
+        if not (job and job.running):  # an opened report can be read while another run is going
+            status_placeholder.markdown(
+                render_pipeline_status({key for key, _ in PIPELINE_STAGES}),
+                unsafe_allow_html=True,
+            )
 
+        resumed_area = st.container()
         if st.session_state.get("resumed_note"):
-            st.caption(
+            resumed_area.caption(
                 f"Resumed: {st.session_state['resumed_note']} section(s) were reused from your earlier "
                 "attempt at this topic, so their searches and model calls were not repeated."
             )
@@ -959,14 +1044,17 @@ with tab1:
             '<div id="report-top"></div><div class="report-eyebrow">Research Report</div>',
             unsafe_allow_html=True,
         )
+        # The scroll script is there once and gone on the next click, so it also gets a fixed place.
+        scroll_area = st.container()
         if st.session_state.pop("scroll_to_report", False):
             # Streamlit does not move the page when new content appears below, so a
             # finished report was easy to miss. The script runs in a tiny frame and
             # scrolls the page itself to the report's first line.
-            run_page_script(
-                "setTimeout(function(){var el=window.parent.document.getElementById('report-top');"
-                "if(el){el.scrollIntoView({behavior:'smooth',block:'start'});}},350);"
-            )
+            with scroll_area:
+                run_page_script(
+                    "setTimeout(function(){var el=window.parent.document.getElementById('report-top');"
+                    "if(el){el.scrollIntoView({behavior:'smooth',block:'start'});}},350);"
+                )
         st.markdown(f'<div class="report-title">{report.title}</div>', unsafe_allow_html=True)
         st.markdown(
             f"""<div class="report-meta-strip">
@@ -1143,6 +1231,14 @@ with tab1:
                     unsafe_allow_html=True,
                 )
 
+                if conf == "Unclear":
+                    st.caption("Too few of the report's sentences could be checked to give a confidence level.")
+                if report.fact_check.left_out:
+                    st.caption(
+                        f"{report.fact_check.left_out} claim(s) the checker returned were not in this report, "
+                        "so they were left out of the results and the confidence level."
+                    )
+
                 vdict = {"SUPPORTED":"vl-supported","UNVERIFIABLE":"vl-unverifiable","UNSUPPORTED":"vl-unsupported"}
                 for fc in results:
                     st.markdown(
@@ -1150,8 +1246,8 @@ with tab1:
                             <div class="claim-verdict-row">
                                 <span class="verdict-label {vdict.get(fc.verdict,'vl-unverifiable')}">{fc.verdict}</span>
                             </div>
-                            <div class="claim-text">{fc.claim}</div>
-                            <div class="claim-explanation">{fc.explanation}</div>
+                            <div class="claim-text">{html.escape(fc.claim)}</div>
+                            <div class="claim-explanation">{html.escape(fc.explanation)}</div>
                         </div>""",
                         unsafe_allow_html=True,
                     )
@@ -1315,6 +1411,20 @@ with tab1:
                 file_name=f"{file_stem}.bib",
                 mime="text/plain",
             )
+
+            retracted = {str(s.url): s for section in document.sections for s in section.retracted}
+            if retracted:
+                st.warning(
+                    f"{len(retracted)} retracted source(s) were found and left out of this report. Do not "
+                    "cite them. Papers can be retracted later, so check important ones again before you submit."
+                )
+                for url, source in retracted.items():
+                    st.markdown(
+                        '<div class="source-meta"><b>Retracted</b> &nbsp;·&nbsp; '
+                        f'<a href="{html.escape(url)}" target="_blank" rel="noopener noreferrer">'
+                        f'{html.escape(source.title or url)}</a></div>',
+                        unsafe_allow_html=True,
+                    )
 
             seen: set = set()
             idx = 1

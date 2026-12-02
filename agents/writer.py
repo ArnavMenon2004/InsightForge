@@ -11,10 +11,13 @@ from prompts.writer import (
     REPORT_METADATA_PROMPT,
     SECTION_WRITER_PROMPT,
     STUDENT_GUIDE_PROMPT,
+    student_metadata_rules,
+    student_rules,
 )
 from schemas.report import FinalReport
 from schemas.research import ResearchDocument, ResearchSection, StudentGuidance
 from schemas.result import AgentResult
+from utils import cancel
 
 
 class _SectionGuidance(StudentGuidance):
@@ -113,7 +116,7 @@ class WriterAgent(BaseAgent):
             )
 
             if index > 1 and SECTION_RATE_LIMIT_DELAY > 0:
-                time.sleep(SECTION_RATE_LIMIT_DELAY)
+                cancel.sleep(SECTION_RATE_LIMIT_DELAY)
 
             draft = self._write_section(section, document)
             section_bodies.append((section.title, draft.body))
@@ -125,7 +128,7 @@ class WriterAgent(BaseAgent):
         self.logger.info(f"{self.name}: Generating title and executive summary.")
 
         if SECTION_RATE_LIMIT_DELAY > 0:
-            time.sleep(SECTION_RATE_LIMIT_DELAY)
+            cancel.sleep(SECTION_RATE_LIMIT_DELAY)
 
         metadata = self._generate_metadata(document, markdown)
 
@@ -179,6 +182,7 @@ class WriterAgent(BaseAgent):
                 "depth": document.depth,
                 "section_title": section.title,
                 "section_summary": section.summary,
+                "audience_rules": student_rules(document.audience, document.depth),
             },
         )
 
@@ -205,6 +209,7 @@ class WriterAgent(BaseAgent):
                 "audience": document.audience,
                 "depth": document.depth,
                 "report_body": report_body,
+                "audience_rules": student_metadata_rules(document.audience),
             },
         )
 
@@ -226,7 +231,7 @@ class WriterAgent(BaseAgent):
         self.logger.info(f"{self.name}: Generating student guidance.")
 
         if SECTION_RATE_LIMIT_DELAY > 0:
-            time.sleep(SECTION_RATE_LIMIT_DELAY)
+            cancel.sleep(SECTION_RATE_LIMIT_DELAY)
 
         sections_text = "\n\n".join(
             f"[{n}] {section.title}\n{section.summary[: self.GUIDE_SUMMARY_CHARS]}"

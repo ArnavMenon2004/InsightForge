@@ -1,2 +1,0 @@
-topic,audience,depth,minutes,gemini_requests,gemini_retries,tavily_searches,sections,sources_total,academic,news,industry,gov_edu,other,authority_share,claims_checked,supported,unsupported,unverifiable,overall_confidence,sections_with_badge,contradictions_flagged,consistency,student_guide_sections
-Microplastics and human health,Student,Advanced,8.0,33,0,28,7,50,25,0,3,7,15,0.64,10,10,0,0,High,6,0,High,7

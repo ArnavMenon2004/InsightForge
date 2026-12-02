@@ -23,6 +23,7 @@ from urllib.parse import urlparse
 from schemas.research import ResearchDocument
 from schemas.source import Source, SourceType
 from tools.report_text import unique_sources
+from tools.retractions import title_says_retracted
 
 _ACADEMIC = (
     "arxiv.org", "ieee.org", "acm.org", "nature.com", "science.org", "sciencedirect.com",
@@ -125,6 +126,12 @@ def assess_source(source: Source, today: date | None = None) -> Credibility:
     kind = classify_source(url)
     if source.source_type == SourceType.ACADEMIC:
         kind = "academic"
+
+    if title_says_retracted(source.title):
+        return Credibility(
+            RED, "Retracted paper",
+            "The journal has withdrawn this paper, so its findings cannot be relied on. Do not use it as evidence.",
+        )
 
     if _on(host, _REFERENCE_HOSTS) or source.source_type in (SourceType.WIKIPEDIA, SourceType.BLOG):
         result = Credibility(

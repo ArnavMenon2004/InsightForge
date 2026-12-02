@@ -1,6 +1,63 @@
 from langchain_core.prompts import ChatPromptTemplate
 
 # ---------------------------------------------------------------------------
+# Student mode
+# ---------------------------------------------------------------------------
+# Added to the section and title prompts only when the audience is Student,
+# so the prompts for every other audience are unchanged.
+# ---------------------------------------------------------------------------
+
+_STUDENT_STYLE = """
+
+Rules for the Student audience
+------------------------------
+The reader is a student who is new to this topic and has no supervisor.
+- Structure: start with one sentence saying what this part is about and why it
+  matters. Explain one idea at a time, in a logical order. End with the main
+  point to remember.
+- Vocabulary: use everyday words where they are accurate. Keep the subject's key
+  terms, but explain each one in a few words the first time it appears, and spell
+  out abbreviations. These short explanations are the only wording that may go
+  beyond the research summary; they must be standard definitions, not new findings.
+- Sentences: keep most under 20 words, one idea each. Prefer active verbs.
+- Say clearly when the evidence is uncertain or sources disagree.
+- Simplify the wording, never the meaning: keep numbers, conditions and limits.
+- Before you finish, compare every sentence with the research summary. Keep the same
+  outcome, the same people or things studied, the same comparison and the same
+  certainty. "Linked to" must not become "causes", a result for one group or measure
+  must not become a wider one, and do not praise a method or say it can be trusted
+  unless the summary does. If a simpler word would change any of this, keep the
+  original word and explain it."""
+
+_STUDENT_DEPTH = {
+    "Basic": "explain what it is, why it matters and the main finding. Leave out method details.",
+    "Intermediate": "explain how it works and the main evidence, with one important limitation.",
+    "Advanced": (
+        "also explain how the evidence was produced, how findings compare, and their limits "
+        "or disagreements. Cover harder ideas, but keep the same plain style."
+    ),
+}
+
+
+def student_rules(audience: str, depth: str) -> str:
+    """Extra writing rules for students at the chosen depth; empty for other audiences."""
+    if audience != "Student":
+        return ""
+    rule = _STUDENT_DEPTH.get(depth, _STUDENT_DEPTH["Intermediate"])
+    return f"{_STUDENT_STYLE}\n- Depth ({depth}), using only what the research summary contains: {rule}"
+
+
+def student_metadata_rules(audience: str) -> str:
+    """Extra title and summary rules for students; empty for other audiences."""
+    if audience != "Student":
+        return ""
+    return (
+        "\n\nThe reader is a student who is new to this topic. Use a plain, specific title. In the "
+        "summary, use short sentences and explain any essential technical term in a few words."
+    )
+
+
+# ---------------------------------------------------------------------------
 # Section writer prompt
 # ---------------------------------------------------------------------------
 # Called once per section. Receives one section's summary and writes
@@ -33,7 +90,7 @@ Rules
 - Neutral, authoritative, third-person voice throughout.
 - Do not add facts beyond what appears in the research summary.
 - Do not fabricate statistics, quotes, or citations.
-- Aim for 150–250 words of well-developed prose.
+- Aim for 150–250 words of well-developed prose.{audience_rules}
 """,
         ),
         (
@@ -107,7 +164,7 @@ Your task is to produce TWO metadata fields for it:
                       Must stand alone — readable without the full report.
 
 Do NOT reproduce or summarise every section. Write a single crisp executive
-summary that a reader can absorb in 20 seconds.
+summary that a reader can absorb in 20 seconds.{audience_rules}
 """,
         ),
         (

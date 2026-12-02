@@ -2,8 +2,8 @@
 WebFetchTool — fetches and extracts main text content from a URL.
 
 This tool replaces the shallow Tavily snippets (typically 400–600 chars)
-with real article content (1,500–3,000 chars of relevant text), which
-gives the summarisation LLM substantially more material to work with.
+with the passages of the real page that best match what is being
+researched, instead of whatever happens to come first on the page.
 
 Architecture note
 -----------------
@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import re
 
+from tools.report_text import best_passages
 from utils.logger import logger
 
 # Domains that reliably block scraping or return unhelpful content.
@@ -65,13 +66,15 @@ class WebFetchTool:
     to the Tavily snippet gracefully.
     """
 
-    def fetch(self, url: str, max_chars: int = 3000) -> str:
+    def fetch(self, url: str, max_chars: int = 3000, focus: str = "") -> str:
         """
-        Fetch ``url`` and return up to ``max_chars`` of extracted body text.
+        Fetch ``url`` and return up to ``max_chars`` of its body text.
 
         Args:
             url:       The URL to fetch.
             max_chars: Maximum characters of body text to return.
+            focus:     What the text is for. The best-matching passages of the
+                       whole page are returned; without it, the start of the page.
 
         Returns:
             Extracted text, or empty string if fetch/parse fails.
@@ -111,7 +114,7 @@ class WebFetchTool:
                 return ""
 
             text = self._extract_text(response.text)
-            result = text[:max_chars].strip()
+            result = (best_passages(text, focus, max_chars) if focus else text[:max_chars]).strip()
 
             logger.debug(
                 f"WebFetchTool: '{url}' → {len(result)} chars extracted."

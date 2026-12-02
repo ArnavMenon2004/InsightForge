@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from datetime import date
 
 from pypdf import PdfReader
 
@@ -44,6 +45,36 @@ def extract_paper(reader: PdfReader) -> tuple[str, str]:
 
     text = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
     return text, _guess_title(reader, lines)
+
+
+# Places on a paper's first pages that state its own year, most reliable first.
+# Plain years in the text are ignored: most belong to the works it cites.
+_OWN_YEAR = (
+    # "ACM Reference Format: Names. 2026. Title ..."
+    re.compile(r"ACM Reference Format:.{0,400}?\b((?:19|20)\d\d)\.", re.I | re.S),
+    # "Published: 12 March 2024", "Published online 3 May 2023"
+    re.compile(r"\bPublished(?: online)?:?\s+(?:on\s+)?(?:\d{1,2}\s+)?[A-Z][a-z]+\.?\s+(?:\d{1,2},?\s+)?((?:19|20)\d\d)\b"),
+    # "(c) 2024 The Author(s)", "Copyright 2024"
+    re.compile(r"(?:\u00a9|\(c\)|\bCopyright)\s*(?:\u00a9\s*)?((?:19|20)\d\d)\b", re.I),
+)
+# arXiv's stamp down the side of page 1: "arXiv:2504.10496v2 [cs.IR] 7 Aug 2025".
+# The number starts with the year and month the paper was first posted. The
+# "[cs.IR]" part sets the stamp apart from arXiv numbers in a reference list.
+_ARXIV_STAMP = re.compile(r"arXiv:\s*(\d\d)(0[1-9]|1[0-2])\.\d{4,5}(?:v\d+)?\s*\[[\w.-]+\]")
+
+
+def find_year(reader: PdfReader) -> int | None:
+    """The year a paper gives for itself, or None. Never a guess."""
+    first = [(page.extract_text() or "") for page in reader.pages[:2]]
+    for pattern in _OWN_YEAR:
+        for text in first:
+            if m := pattern.search(text):
+                year = int(m.group(1))
+                if 1950 <= year <= date.today().year + 1:
+                    return year
+    if first and (m := _ARXIV_STAMP.search(first[0])):
+        return 2000 + int(m.group(1))
+    return None
 
 
 def fit_to_limit(text: str, limit: int) -> str:

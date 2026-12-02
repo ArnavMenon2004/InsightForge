@@ -61,7 +61,7 @@ from schemas.source import SourceType
 from schemas.state import GraphState
 from tools.academic_search import AcademicSearchTool
 from tools.source_credibility import classify_source
-from utils import checkpoint
+from utils import cancel, checkpoint
 from utils.logger import logger
 
 # ---------------------------------------------------------------------------
@@ -106,7 +106,7 @@ def research_node(state: GraphState) -> dict:
         result = ResearcherAgent(academic_tool=academic_tool).run(
             state["plan"],
             completed=completed,
-            on_section=lambda section: checkpoint.save_section(key, section),
+            on_section=lambda section: (cancel.check(), checkpoint.save_section(key, section)),
         )
         return {"document": result.data, "resumed_sections": reused}
     except Exception as exc:
@@ -259,6 +259,14 @@ def _should_continue(state: GraphState) -> str:
     return "end" if state.get("error") else "continue"
 
 
+def _stoppable(node):
+    """Do not start a step once the run has been terminated."""
+    def step(state: GraphState) -> dict:
+        cancel.check()
+        return node(state)
+    return step
+
+
 # ---------------------------------------------------------------------------
 # Graph construction
 # ---------------------------------------------------------------------------
@@ -273,15 +281,15 @@ def build_pipeline() -> StateGraph:
     """
     graph = StateGraph(GraphState)
 
-    graph.add_node("plan", plan_node)
-    graph.add_node("research", research_node)
-    graph.add_node("write", write_node)
-    graph.add_node("fact_check", fact_check_node)
-    graph.add_node("cite", cite_node)
-    graph.add_node("contradict", contradict_node)
-    graph.add_node("consensus", consensus_node)
-    graph.add_node("extract", extract_node)
-    graph.add_node("diversity", diversity_node)
+    graph.add_node("plan", _stoppable(plan_node))
+    graph.add_node("research", _stoppable(research_node))
+    graph.add_node("write", _stoppable(write_node))
+    graph.add_node("fact_check", _stoppable(fact_check_node))
+    graph.add_node("cite", _stoppable(cite_node))
+    graph.add_node("contradict", _stoppable(contradict_node))
+    graph.add_node("consensus", _stoppable(consensus_node))
+    graph.add_node("extract", _stoppable(extract_node))
+    graph.add_node("diversity", _stoppable(diversity_node))
 
     graph.add_edge(START, "plan")
 

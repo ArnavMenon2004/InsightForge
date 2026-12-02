@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 from pydantic import BaseModel, Field
 
 from agents.base_agent import BaseAgent
@@ -29,7 +31,7 @@ class PaperMatrix(BaseModel):
 
 class _Row(BaseModel):
     number: int
-    authors_year: str = "Not stated"
+    authors: str = "Not stated"
     objective: str
     method: str
     data: str = "Not stated"
@@ -74,11 +76,20 @@ class PaperMatrixAgent(BaseAgent):
             return head
         return f"{head} [...] {best_excerpt(rest, f'{self._FOCUS} {title}', self.BODY_CHARS)}"
 
+    @staticmethod
+    def _authors_year(authors: str, year: int | None) -> str:
+        """Authors from the model and the year from the PDF; a year the model adds is dropped."""
+        authors = re.sub(r"[\s,(]*\b(?:19|20)\d\d\b\)?", "", authors).strip(" ,") or "Authors not stated"
+        if authors.lower() == "not stated":
+            authors = "Authors not stated"
+        return f"{authors}, {year}" if year else f"{authors}, year not stated"
+
     def compare(self, papers: list[dict]) -> PaperMatrix:
         """
         Args:
-            papers: [{"file_name", "title", "text"}], already cleaned
-                    (see tools.pdf_extractor.extract_paper).
+            papers: [{"file_name", "title", "text", "year"}], already cleaned
+                    (see tools.pdf_extractor). The year is read from the PDF
+                    by code, because the model tends to guess one.
         """
         papers = papers[: self.MAX_PAPERS]
         papers_text = "\n\n".join(
@@ -99,7 +110,8 @@ class PaperMatrixAgent(BaseAgent):
                 MatrixRow(
                     file_name=paper["file_name"],
                     title=paper["title"] or paper["file_name"],
-                    **(row.model_dump(exclude={"number"}) if row else {}),
+                    authors_year=self._authors_year(row.authors if row else "", paper.get("year")),
+                    **(row.model_dump(exclude={"number", "authors"}) if row else {}),
                 )
             )
         clean = lambda items, n: [x.strip() for x in items[:n] if x.strip()]

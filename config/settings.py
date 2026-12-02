@@ -35,13 +35,24 @@ GEMINI_REQUESTS_PER_MINUTE: int = 14
 # same topic again resumes instead of starting over.
 RESUME_HOURS: int = 6
 
-# Pause between consecutive LLM calls (researcher and writer loops).
-SECTION_RATE_LIMIT_DELAY: int = 5
+# Extra pause between sections (researcher and writer loops). Not needed: the
+# request pacer above already keeps the app under Gemini's per-minute limit.
+SECTION_RATE_LIMIT_DELAY: int = 0
 
 # --- Researcher budget ---
 MAX_RESULTS_PER_QUERY: int = 3
 MAX_SOURCES_FOR_PROMPT: int = 5
-SNIPPET_CHAR_LIMIT: int = 1000  # chars of fetched page content per source
+# Characters kept per source: the passages of the page that best match the
+# section, not its first lines. The fact-checker reads the same text for up to
+# FC_MAX_SOURCES sources (about 45k tokens at most, in one request).
+SNIPPET_CHAR_LIMIT: int = 1500
+# Added to the search score of academic and government pages when choosing which
+# pages a section is written from. Small, so relevance still decides first.
+TRUSTED_SOURCE_BONUS: float = 0.15
+# Web searches and page downloads that run at the same time for one section.
+# They cost no Gemini requests. 1 runs them one after another. Kept low so
+# websites are not flooded with requests.
+PARALLEL_DOWNLOADS: int = 5
 
 # --- Academic search (OpenAlex + arXiv; no LLM calls) ---
 ACADEMIC_RESULTS_PER_SECTION: int = 3

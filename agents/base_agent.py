@@ -13,6 +13,7 @@ from config.llm import (
 )
 from config.settings import GEMINI_REQUESTS_PER_MINUTE
 from schemas.result import AgentResult
+from utils import cancel
 from utils.logger import logger
 
 
@@ -50,6 +51,7 @@ class BaseAgent(ABC):
         GEMINI_REQUESTS_PER_MINUTE over any 60-second window.
         """
         while True:
+            cancel.check()
             with BaseAgent._pace_lock:
                 now = time.monotonic()
                 calls = BaseAgent._recent_calls
@@ -60,7 +62,7 @@ class BaseAgent(ABC):
                     return
                 wait = 60 - (now - calls[0]) + 0.05
             self.logger.info(f"{self.name}: per-minute request limit reached; waiting {wait:.0f}s.")
-            time.sleep(wait)
+            cancel.sleep(wait)
 
     def _invoke_with_retry(self, chain: Any, inputs: Any) -> Any:
         """
@@ -72,17 +74,21 @@ class BaseAgent(ABC):
         for attempt in range(1, attempts + 1):
             self._wait_for_slot()
             try:
-                return chain.invoke(inputs)
+                answer = chain.invoke(inputs)
+                cancel.check()  # terminated while waiting for the answer
+                return answer
             except Exception as exc:
                 transient = any(m.lower() in str(exc).lower() for m in self._TRANSIENT_MARKERS)
-                if not transient or attempt == attempts:
+                # The free tier's daily limit resets once a day, so waiting minutes cannot help.
+                daily_limit = "perday" in str(exc).lower()
+                if not transient or daily_limit or attempt == attempts:
                     raise
                 wait = self._RETRY_WAITS[attempt - 1]
                 self.logger.warning(
                     f"{self.name}: transient LLM error (attempt {attempt}/{attempts}); "
                     f"retrying in {wait}s."
                 )
-                time.sleep(wait)
+                cancel.sleep(wait)
 
     def execute(self, **kwargs: Any) -> AgentResult:
         """

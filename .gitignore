@@ -30,3 +30,7 @@ Thumbs.db
 research_library.db
 # Saved progress of unfinished runs
 .cache/
+
+# Project paperwork and evaluation (kept on this computer only)
+docs/
+evaluation/

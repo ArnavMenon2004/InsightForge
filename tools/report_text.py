@@ -86,6 +86,42 @@ def rank(query: str, passages: list[str]) -> list[tuple[int, float]]:
     return sorted(scored, key=lambda pair: -pair[1])
 
 
+def best_passages(text: str, query: str, limit: int) -> str:
+    """
+    The paragraphs of *text* most relevant to *query*, in their original order,
+    within *limit* characters. "[...]" marks every gap, so sentences from
+    different parts of a page never read as if they followed each other.
+    """
+    paragraphs = [" ".join(p.split()) for p in text.split("\n\n") if p.strip()]
+    if len("\n\n".join(paragraphs)) <= limit:
+        return "\n\n".join(paragraphs)
+
+    order = [i for i, _ in rank(query, paragraphs)] or list(range(len(paragraphs)))
+    chosen: dict[int, str] = {}
+    used = 0
+    for i in order:
+        room = limit - used - 9  # 9 = the longest separator, "\n\n[...]\n\n"
+        piece = paragraphs[i]
+        if len(piece) > room:
+            # Shorten at the end of a sentence, and only if enough is left to be useful.
+            end = max(piece.rfind(mark, 0, room) for mark in (". ", "! ", "? "))
+            if end < 200:
+                continue
+            piece = piece[:end + 1]
+        chosen[i] = piece
+        used += len(piece) + 9
+    if not chosen:
+        return paragraphs[0][:limit]
+
+    out, previous = "", None
+    for i in sorted(chosen):
+        if previous is not None:
+            out += "\n\n" if i == previous + 1 and chosen[previous] == paragraphs[previous] else "\n\n[...]\n\n"
+        out += chosen[i]
+        previous = i
+    return out
+
+
 def best_excerpt(text: str, query: str, limit: int) -> str:
     """
     The sentences of *text* most relevant to *query*, in their original

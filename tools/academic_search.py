@@ -89,7 +89,7 @@ class AcademicSearchTool(BaseTool):
         try:
             title = " ".join((work.get("title") or "").split())
             index = work.get("abstract_inverted_index") or {}
-            if not title or not index:
+            if not title or not index or work.get("is_retracted"):
                 return None
             positions = sorted((pos, word) for word, places in index.items() for pos in places)
             abstract = " ".join(word for _, word in positions)
@@ -125,6 +125,10 @@ class AcademicSearchTool(BaseTool):
     @classmethod
     def _from_arxiv(cls, paper: dict) -> Source | None:
         try:
+            # arXiv keeps withdrawn papers and says so at the start of the abstract.
+            if re.match(r"\s*(this (paper|article|submission|manuscript) (has been|is|was) )?withdrawn\b",
+                        paper.get("abstract") or "", re.I):
+                return None
             authors = [a for a in paper.get("authors") or [] if a]
             return Source(
                 title=paper["title"],

@@ -269,6 +269,14 @@ class PDFExporter:
                     body_style,
                 )
             )
+            if report.fact_check.left_out:
+                story.append(
+                    Paragraph(
+                        f"{report.fact_check.left_out} claim(s) the checker returned were not in this "
+                        "report and were left out.",
+                        body_style,
+                    )
+                )
             for fc in report.fact_check.results:
                 verdict_color = {
                     "SUPPORTED": "#2d6a4f",
@@ -283,6 +291,13 @@ class PDFExporter:
                     )
                 )
                 story.append(Paragraph(f"<i>{_x(fc.explanation)}</i>", body_style))
+
+        # Retracted papers that were found and left out
+        retracted = {str(s.url): s for section in document.sections for s in section.retracted}
+        if retracted:
+            story.append(Paragraph("Retracted Sources (not used)", h2_style))
+            for url, source in retracted.items():
+                story.append(Paragraph(f"{_x(source.title or url)} — {_x(url)}", body_style))
 
         # Evidence consensus
         if report.consensus:

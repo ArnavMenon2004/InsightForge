@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import time
 
 from pydantic import BaseModel, Field
@@ -22,7 +23,21 @@ class _Judgement(BaseModel):
     contradicting: list[int] = Field(default_factory=list)
     mixed: list[int] = Field(default_factory=list)
     summary: str
+    evidence_is_limited: bool = False
     caveats: list[str] = Field(default_factory=list)
+
+
+# Words that say the evidence is not settled. "Strong" is not used when the
+# model's own summary or caveats contain one of them.
+_UNSETTLED = re.compile(
+    r"\b(inconclusive|uncertain(?:ty)?|unclear|unresolved|preliminary|insufficient|early[- ]stage|in its infancy"
+    r"|not (?:yet )?(?:been )?(?:established|proven|known|demonstrated|understood)"
+    r"|(?:further|more) (?:research|studies|evidence|data|study)"
+    r"|(?:evidence|data|research|understanding|studies)\b[^.]{0,60}\b(?:limited|lacking|scarce|sparse)"
+    r"|(?:limited|lack of|little|no definitive|no conclusive) (?:\w+ ){0,2}(?:evidence|data|studies|research)"
+    r"|in vitro|animal (?:models?|studies|experiments)|laboratory (?:models?|studies|tests?|experiments))\b",
+    re.I,
+)
 
 
 class ConsensusAgent(BaseAgent):
@@ -31,7 +46,8 @@ class ConsensusAgent(BaseAgent):
 
     One LLM call. The model reads a short, relevance-picked excerpt of each
     source and sorts the sources into supporting / contradicting / mixed.
-    The counts and the verdict label are then computed in code.
+    The counts and the verdict label are then computed in code, and "Strong"
+    is held back when the evidence is described as unsettled.
     """
 
     MAX_SOURCES = 24      # papers first, then the best-scored web pages
@@ -117,7 +133,11 @@ class ConsensusAgent(BaseAgent):
         counts = {s: sum(1 for v in placed.values() if v == s) for s in ("supports", "contradicts", "mixed")}
         return ConsensusReport(
             claim=judgement.claim.strip(),
-            verdict=self._verdict(counts["supports"], counts["contradicts"], counts["mixed"]),
+            verdict=self._verdict(
+                counts["supports"], counts["contradicts"], counts["mixed"],
+                unsettled=judgement.evidence_is_limited
+                or bool(_UNSETTLED.search(" ".join([judgement.summary, *judgement.caveats]))),
+            ),
             supporting=counts["supports"],
             contradicting=counts["contradicts"],
             mixed=counts["mixed"],
@@ -130,11 +150,11 @@ class ConsensusAgent(BaseAgent):
             ],
         )
 
-    def _verdict(self, supports: int, contradicts: int, mixed: int) -> str:
+    def _verdict(self, supports: int, contradicts: int, mixed: int, unsettled: bool = False) -> str:
         relevant = supports + contradicts + mixed
         if relevant < self.MIN_RELEVANT:
             return "Not enough evidence"
-        strong = relevant >= self.MIN_FOR_STRONG
+        strong = relevant >= self.MIN_FOR_STRONG and not unsettled
         if supports / relevant >= 0.75 and strong:
             return "Strong support"
         if supports / relevant >= 0.55:

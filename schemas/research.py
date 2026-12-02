@@ -73,6 +73,13 @@ class ResearchSection(BaseModel):
         description="Normalised Source objects retrieved during research."
     )
 
+    # Kept apart from ``sources`` so no step can use them as evidence;
+    # the Sources tab lists them with a warning.
+    retracted: list[Source] = Field(
+        default_factory=list,
+        description="Sources left out of the report because they were retracted.",
+    )
+
 
 class ResearchDocument(BaseModel):
     """
