@@ -1,0 +1,8 @@
+# Streamlit draws its own widgets (drop-down lists, tooltips, toggles) in this
+# base theme. The app's light/dark switch in the sidebar recolours everything else
+# and overrides these widgets in dark mode (see the CSS in app.py).
+[theme]
+base = "light"
+backgroundColor = "#f7f7f5"
+secondaryBackgroundColor = "#ffffff"
+textColor = "#17171f"

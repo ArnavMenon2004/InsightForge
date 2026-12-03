@@ -25,6 +25,22 @@ TYPE_STYLE = {
     "other":      ("Other web",  "#77778c"),
 }
 
+# Frame colours for the app's dark and light modes (the dark set is the original look).
+GRAPH_THEMES = {
+    "dark": {
+        "bg": "#0c0c0e", "text": "#c8c8e0", "legend": "#a0a0c0", "box_border": "#8f8fe0", "box_bg": "#16161f",
+        "arrow": "#e0e0f0", "hint": "#8888aa", "net_border": "#1e1e2a", "net_bg": "#0f0f14", "link": "#a0a0d0",
+        "sec_hl_bg": "#22223a", "sec_hl_border": "#ffffff", "sec_font": "#ffffff", "node_hl": "#ffffff",
+        "node_font": "#a0a0c0", "cite_edge": "#e0e0f0", "use_edge": "#3a3a52",
+    },
+    "light": {
+        "bg": "#f7f7f5", "text": "#17171f", "legend": "#3d3d52", "box_border": "#4b4bb8", "box_bg": "#eeeefa",
+        "arrow": "#17171f", "hint": "#4f4f66", "net_border": "#e4e4ea", "net_bg": "#ffffff", "link": "#4b4bb8",
+        "sec_hl_bg": "#dcdcf5", "sec_hl_border": "#111118", "sec_font": "#111118", "node_hl": "#111118",
+        "node_font": "#44445a", "cite_edge": "#33334a", "use_edge": "#c4c4d4",
+    },
+}
+
 
 def build_graph_data(
     document: ResearchDocument,
@@ -84,7 +100,9 @@ def generate_knowledge_graph_html(
     document: ResearchDocument,
     classify: Callable[[str], str] | None = None,
     height_px: int = 480,
+    dark: bool = True,
 ) -> str:
+    c = GRAPH_THEMES["dark" if dark else "light"]
     data = build_graph_data(document, classify)
     used_kinds = [k for k in TYPE_STYLE if any(n["kind"] == k for n in data["nodes"])]
     legend = "".join(
@@ -103,18 +121,18 @@ def generate_knowledge_graph_html(
 <html><head><meta charset="utf-8">
 <script src="{VIS_NETWORK_URL}"></script>
 <style>
-  body {{ margin:0; background:#0c0c0e; color:#c8c8e0; font-family:Inter,-apple-system,sans-serif; }}
-  .legend {{ display:flex; flex-wrap:wrap; gap:14px; align-items:center; padding:6px 2px 10px; font-size:12px; color:#a0a0c0; }}
+  body {{ margin:0; background:{c['bg']}; color:{c['text']}; font-family:Inter,-apple-system,sans-serif; }}
+  .legend {{ display:flex; flex-wrap:wrap; gap:14px; align-items:center; padding:6px 2px 10px; font-size:12px; color:{c['legend']}; }}
   .item {{ display:flex; align-items:center; gap:6px; }}
   .dot {{ width:10px; height:10px; border-radius:50%; display:inline-block; }}
-  .box {{ width:12px; height:9px; border:1px solid #8f8fe0; background:#16161f; display:inline-block; }}
-  .arrow {{ color:#e0e0f0; }}
-  .hint {{ margin-left:auto; color:#8888aa; }}
-  #net {{ height:{height_px}px; border:1px solid #1e1e2a; border-radius:4px; background:#0f0f14; }}
+  .box {{ width:12px; height:9px; border:1px solid {c['box_border']}; background:{c['box_bg']}; display:inline-block; }}
+  .arrow {{ color:{c['arrow']}; }}
+  .hint {{ margin-left:auto; color:{c['hint']}; }}
+  #net {{ height:{height_px}px; border:1px solid {c['net_border']}; border-radius:4px; background:{c['net_bg']}; }}
   #detail {{ min-height:38px; padding:10px 2px 0; font-size:13px; line-height:1.5; }}
-  #detail a {{ color:#a0a0d0; }}
-  #detail .meta {{ color:#8888aa; font-size:12px; }}
-  #fallback {{ padding:16px; color:#a0a0c0; font-size:13px; }}
+  #detail a {{ color:{c['link']}; }}
+  #detail .meta {{ color:{c['hint']}; font-size:12px; }}
+  #fallback {{ padding:16px; color:{c['legend']}; font-size:13px; }}
 </style></head>
 <body>
   <div class="legend">
@@ -142,14 +160,14 @@ def generate_knowledge_graph_html(
   if (window.vis) {{
     const nodes = data.nodes.map(n => n.kind === 'section'
       ? {{ id:n.id, label:n.label, shape:'box', margin:8,
-           color:{{ background:'#16161f', border:'#8f8fe0', highlight:{{ background:'#22223a', border:'#ffffff' }} }},
-           font:{{ color:'#ffffff', size:13 }} }}
+           color:{{ background:'{c['box_bg']}', border:'{c['box_border']}', highlight:{{ background:'{c['sec_hl_bg']}', border:'{c['sec_hl_border']}' }} }},
+           font:{{ color:'{c['sec_font']}', size:13 }} }}
       : {{ id:n.id, label:n.label, shape:'dot', size:n.kind === 'academic' ? 13 : 9,
-           color:{{ background:data.colors[n.kind], border:data.colors[n.kind], highlight:{{ background:'#ffffff', border:'#ffffff' }} }},
-           font:{{ color:'#a0a0c0', size:11 }} }});
+           color:{{ background:data.colors[n.kind], border:data.colors[n.kind], highlight:{{ background:'{c['node_hl']}', border:'{c['node_hl']}' }} }},
+           font:{{ color:'{c['node_font']}', size:11 }} }});
     const edges = data.edges.map(e => e.kind === 'cites'
-      ? {{ from:e.from, to:e.to, arrows:'to', width:1.6, color:{{ color:'#e0e0f0', opacity:0.85 }} }}
-      : {{ from:e.from, to:e.to, width:1, color:{{ color:'#3a3a52', highlight:'#8f8fe0' }} }});
+      ? {{ from:e.from, to:e.to, arrows:'to', width:1.6, color:{{ color:'{c['cite_edge']}', opacity:0.85 }} }}
+      : {{ from:e.from, to:e.to, width:1, color:{{ color:'{c['use_edge']}', highlight:'{c['box_border']}' }} }});
     const net = document.getElementById('net');
     net.textContent = '';
     const network = new vis.Network(net, {{ nodes:new vis.DataSet(nodes), edges:new vis.DataSet(edges) }}, {{

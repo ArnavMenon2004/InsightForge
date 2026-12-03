@@ -22,12 +22,14 @@ A finished research report has these views:
 | Report | Executive summary and sections, each with a "% verified" badge; for the Student audience, plainer wording that explains key terms, follows the chosen depth and has a "How to Research Further" block per section |
 | Evidence | Evidence consensus, fact-check of key claims, and contradictions between sections |
 | Study | Built on request: points that are easy to get wrong (each answered from numbered sources), a flashcard deck (TSV export for Anki or Quizlet) and a 6-question quiz |
-| Papers | Study design, sample size, key finding and limitation of each collected paper (CSV download) |
-| Sources | Source mix by type, a "Can I cite this?" badge with a reason on every source, a reading path from introductions to original studies, the full source list, and a BibTeX download |
+| Papers | Study design, sample size, key finding and limitation of each collected paper (Excel download) |
+| Sources | Source mix by type, a "Can I cite this?" badge with a reason on every source, a reading path from introductions to original studies, the full source list, and a reference list to download as a Word file in APA 7th style |
 | Source Map | Interactive graph of sections and sources, with arrows where one paper cites another |
 | Ask | Follow-up questions answered only from the report and its sources |
 
 Reports can be saved to a local library (sidebar) and exported as PDF.
+
+The app opens in a light theme. The **Dark mode** switch in the sidebar turns on the original dark theme; the choice is kept in the page address (`?theme=dark`), so it survives a refresh. Colours for both are set in `app.py` (`LIGHT_PALETTE`, `DARK_PALETTE`), and `.streamlit/config.toml` sets Streamlit's own widgets to light.
 
 ---
 
@@ -129,7 +131,8 @@ InsightForge/
 │   ├── report_text.py        # Section splitting, source numbering, BM25 ranking, page passages
 │   ├── retractions.py        # Finds retracted papers among a report's sources
 │   ├── export.py             # PDF report
-│   ├── reference_export.py   # BibTeX
+│   ├── reference_export.py   # Reference list (Word, APA 7th style)
+│   ├── table_export.py       # Paper tables as Excel files
 │   ├── knowledge_graph.py    # Source Map
 │   ├── source_credibility.py # Source-type rules and the "Can I cite this?" badge
 │   ├── reading_path.py       # Sources ordered from introductions to original studies
@@ -147,6 +150,7 @@ InsightForge/
 │   └── cancel.py             # Stops a terminated run, even while it is waiting
 ├── tests/
 ├── requirements.txt
+├── .streamlit/config.toml    # Streamlit's base theme (light)
 └── .env.example
 ```
 

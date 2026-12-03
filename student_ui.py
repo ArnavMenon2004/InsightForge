@@ -28,9 +28,9 @@ STUDENT_CSS = """
     padding: 0.14rem 0.5rem; border-radius: 2px; text-transform: uppercase; font-weight: 500;
     white-space: nowrap;
 }
-.cite-green  { background-color: #0d1f0d; color: #6ac86a; border: 1px solid #1e3a1e; }
-.cite-yellow { background-color: #1a1a0a; color: #c8c840; border: 1px solid #2e2e10; }
-.cite-red    { background-color: #1f0d0d; color: #c86060; border: 1px solid #3a1a1a; }
+.cite-green  { background-color: var(--hi-bg); color: var(--hi-fg); border: 1px solid var(--hi-bd); }
+.cite-yellow { background-color: var(--md-bg); color: var(--md-fg); border: 1px solid var(--md-bd); }
+.cite-red    { background-color: var(--lo-bg); color: var(--lo-fg); border: 1px solid var(--lo-bd); }
 .cite-reason { font-size: 0.78rem; color: var(--muted); line-height: 1.5; margin-top: 0.3rem; }
 .cite-kind { font-family: 'JetBrains Mono', monospace; font-size: 0.7rem; color: var(--dim); margin-left: 0.5rem; }
 .flash-card {
@@ -44,8 +44,8 @@ STUDENT_CSS = """
 .flash-card.back { border-color: var(--accent-border); }
 .myth-label { font-family: 'JetBrains Mono', monospace; font-size: 0.68rem; letter-spacing: 0.12em;
     text-transform: uppercase; font-weight: 500; }
-.myth-label.myth { color: #c86060; }
-.myth-label.fact { color: #6ac86a; }
+.myth-label.myth { color: var(--lo-fg); }
+.myth-label.fact { color: var(--hi-fg); }
 .path-meta { font-family: 'JetBrains Mono', monospace; font-size: 0.72rem; color: var(--dim); }
 </style>
 """

@@ -4,9 +4,7 @@ Redesigned UI: research intelligence platform aesthetic.
 All pipeline logic, schemas, and backend calls are unchanged.
 """
 
-import csv
 import html
-import io
 import re
 import time
 from datetime import date
@@ -26,9 +24,10 @@ from prompts.ppt import PPT_OUTLINE_PROMPT, SlideOutline
 from schemas.state import GraphState
 from tools.export import PDFExporter
 from tools.knowledge_graph import generate_knowledge_graph_html
-from tools.reference_export import export_bibtex
+from tools.reference_export import DOCX_MIME, export_references_docx
 from tools.report_text import unique_sources
 from tools.source_credibility import assess_source, classify_source
+from tools.table_export import XLSX_MIME, to_xlsx
 from tools.pdf_extractor import extract_paper, find_year, fit_to_limit
 from tools.ppt_checker import unverified_numbers
 from tools.ppt_generator import PPTGenerator
@@ -114,6 +113,61 @@ st.set_page_config(
 )
 
 # ---------------------------------------------------------------------------
+# Colours: a light mode (the default) and the original dark mode
+# ---------------------------------------------------------------------------
+
+DARK_PALETTE = {
+    "bg": "#0c0c0e", "surface": "#0f0f14", "surface-2": "#111118",
+    "border": "#1c1c26", "border-strong": "#2a2a3a",
+    "text-strong": "#ffffff", "text": "#e0e0f0", "text-soft": "#c8c8e0",
+    "muted": "#a0a0c0", "dim": "#8888aa", "placeholder": "#6f6f8a",
+    "accent": "#8f8fe0", "accent-border": "#4a4a7a", "exec-accent": "#4a4a8a",
+    "hover-bg": "#18182a", "hover-bg-2": "#14142a",
+    "hi-bg": "#0d1f0d", "hi-fg": "#6ac86a", "hi-bd": "#1e3a1e",
+    "md-bg": "#1a1a0a", "md-fg": "#c8c840", "md-bd": "#2e2e10",
+    "lo-bg": "#1f0d0d", "lo-fg": "#c86060", "lo-bd": "#3a1a1a",
+    "vs-bg": "#0a180a", "vs-fg": "#5aaa5a", "vs-bd": "#1a2e1a",
+    "vu-bg": "#18180a", "vu-fg": "#aaaa30", "vu-bd": "#28280e",
+    "vx-bg": "#180a0a", "vx-fg": "#aa4040", "vx-bd": "#2e1010",
+    "t-ok": "#6ab06a", "t-warn": "#b0b040", "t-bad": "#b05050", "done": "#7ab87a",
+    "strip-bd": "#1e2e1e", "strip-accent": "#4a7a4a",
+    "bar-ok": "#5aaa5a", "bar-warn": "#aaaa30", "bar-bad": "#aa4040",
+    "alert-bd": "#2a1a1a", "alert-fg": "#cc8888", "amber": "#d9a441",
+    "body-weight": "300", "input-frame": "#0c0c0e",
+}
+LIGHT_PALETTE = {
+    "bg": "#f7f7f5", "surface": "#ffffff", "surface-2": "#ffffff",
+    "border": "#e4e4ea", "border-strong": "#cfcfdb",
+    "text-strong": "#0b0b10", "text": "#17171f", "text-soft": "#262636",
+    "muted": "#3d3d52", "dim": "#4f4f66", "placeholder": "#74748a",
+    "accent": "#4b4bb8", "accent-border": "#9a9ad6", "exec-accent": "#7d7dcc",
+    "hover-bg": "#eeeefa", "hover-bg-2": "#eeeefa",
+    "hi-bg": "#e7f4ea", "hi-fg": "#1d6b32", "hi-bd": "#b9dcc2",
+    "md-bg": "#fbf3d6", "md-fg": "#7a5a00", "md-bd": "#e8d48a",
+    "lo-bg": "#fbe9e9", "lo-fg": "#a32727", "lo-bd": "#ecbcbc",
+    "vs-bg": "#e7f4ea", "vs-fg": "#1d6b32", "vs-bd": "#b9dcc2",
+    "vu-bg": "#fbf3d6", "vu-fg": "#7a5a00", "vu-bd": "#e8d48a",
+    "vx-bg": "#fbe9e9", "vx-fg": "#a32727", "vx-bd": "#ecbcbc",
+    "t-ok": "#1d7a36", "t-warn": "#8a6a00", "t-bad": "#b02a2a", "done": "#1d7a36",
+    "strip-bd": "#cfe5d5", "strip-accent": "#2f8a48",
+    "bar-ok": "#3f9a55", "bar-warn": "#c9a227", "bar-bad": "#c0443f",
+    "alert-bd": "#ecd2d2", "alert-fg": "#8f2a2a", "amber": "#9a6400",
+    "body-weight": "400",  # thin 300 text looks faint on a white background
+    "input-frame": "#cfcfdb",  # white text boxes need a visible edge on the off-white page
+}
+
+# The choice is kept in the page address (?theme=dark), so it survives a refresh.
+if "dark_mode" not in st.session_state:
+    st.session_state.dark_mode = st.query_params.get("theme") == "dark"
+DARK = st.session_state.dark_mode
+_palette = DARK_PALETTE if DARK else LIGHT_PALETTE
+st.markdown(
+    "<style>:root { " + " ".join(f"--{k}: {v};" for k, v in _palette.items())
+    + f" color-scheme: {'dark' if DARK else 'light'}; }}</style>",
+    unsafe_allow_html=True,
+)
+
+# ---------------------------------------------------------------------------
 # CSS
 # ---------------------------------------------------------------------------
 
@@ -123,17 +177,9 @@ st.markdown(
     /* @import must stay the first rule: browsers ignore it after any other rule. */
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap');
 
-    :root {
-        --bg: #0c0c0e; --surface: #0f0f14; --surface-2: #111118;
-        --border: #1c1c26; --border-strong: #2a2a3a;
-        --text-strong: #ffffff; --text: #e0e0f0; --text-soft: #c8c8e0;
-        --muted: #a0a0c0; --dim: #8888aa;
-        --accent: #8f8fe0; --accent-border: #4a4a7a;
-    }
-
     html, body, [class*="css"] { font-family: 'Inter', -apple-system, sans-serif; }
 
-    .stApp { background-color: var(--bg); color: var(--text); }
+    body, .stApp { background-color: var(--bg); color: var(--text); }
 
     #MainMenu, footer, header { visibility: hidden; }
     /* Newer Streamlit puts the button that reopens the sidebar in the hidden header. */
@@ -190,7 +236,7 @@ st.markdown(
         font-family: 'JetBrains Mono', monospace; font-size: 0.72rem;
         letter-spacing: 0.14em; color: var(--muted); text-transform: uppercase; margin-bottom: 0.4rem;
     }
-    .workspace-instruction { font-size: 1.0rem; color: var(--text-soft); margin-bottom: 1.2rem; font-weight: 300; }
+    .workspace-instruction { font-size: 1.0rem; color: var(--text-soft); margin-bottom: 1.2rem; font-weight: var(--body-weight); }
 
     [data-testid="stTextInput"] input {
         background-color: var(--surface-2) !important; border: 1px solid var(--border-strong) !important;
@@ -198,7 +244,11 @@ st.markdown(
         font-size: 1.05rem !important; padding: 0.9rem 1rem !important; font-family: 'Inter', sans-serif !important;
     }
     [data-testid="stTextInput"] input:focus { border-color: var(--accent) !important; box-shadow: none !important; }
-    [data-testid="stTextInput"] input::placeholder { color: #6f6f8a !important; }
+    /* Streamlit draws the visible box around the input; keep it in the palette unless focused. */
+    [data-testid="stTextInputRootElement"]:not(:focus-within) {
+        border-color: var(--input-frame) !important; background-color: var(--bg) !important;
+    }
+    [data-testid="stTextInput"] input::placeholder { color: var(--placeholder) !important; }
     [data-testid="stTextInput"] label { display: none !important; }
 
     [data-testid="stSelectbox"] > div > div {
@@ -219,7 +269,7 @@ st.markdown(
         text-transform: uppercase !important; transition: all 0.15s ease !important; font-weight: 500 !important;
     }
     [data-testid="stButton"] > button:hover {
-        border-color: var(--accent) !important; color: var(--text-strong) !important; background-color: #18182a !important;
+        border-color: var(--accent) !important; color: var(--text-strong) !important; background-color: var(--hover-bg) !important;
     }
 
     /* Pipeline status */
@@ -236,19 +286,19 @@ st.markdown(
         display: flex; align-items: center; gap: 0.4rem;
         font-size: 0.82rem; color: var(--dim); font-family: 'Inter', sans-serif;
     }
-    .ps-stage.done { color: #7ab87a; }
+    .ps-stage.done { color: var(--done); }
     .ps-stage.active { color: var(--text-strong); }
     .ps-stage .ps-dot { font-size: 0.72rem; }
 
     /* Complete strip */
     .complete-strip {
-        background-color: var(--surface); border: 1px solid #1e2e1e; border-left: 3px solid #4a7a4a;
+        background-color: var(--surface); border: 1px solid var(--strip-bd); border-left: 3px solid var(--strip-accent);
         border-radius: 3px; padding: 0.9rem 1.2rem; margin: 1.5rem 0;
         display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem;
     }
     .cs-label {
         font-family: 'JetBrains Mono', monospace; font-size: 0.72rem;
-        letter-spacing: 0.14em; color: #6ab06a; text-transform: uppercase;
+        letter-spacing: 0.14em; color: var(--t-ok); text-transform: uppercase;
     }
     .cs-meta { font-family: 'JetBrains Mono', monospace; font-size: 0.72rem; color: var(--muted); letter-spacing: 0.05em; }
 
@@ -274,7 +324,7 @@ st.markdown(
         font-family: 'JetBrains Mono', monospace; font-size: 0.72rem;
         letter-spacing: 0.14em; color: var(--dim); text-transform: uppercase; margin-bottom: 0.4rem;
     }
-    .export-sub { font-size: 0.82rem; color: var(--muted); margin-bottom: 1rem; font-weight: 300; }
+    .export-sub { font-size: 0.82rem; color: var(--muted); margin-bottom: 1rem; font-weight: var(--body-weight); }
 
     [data-testid="stDownloadButton"] > button {
         background-color: transparent !important; border: 1px solid var(--accent-border) !important;
@@ -284,23 +334,23 @@ st.markdown(
         text-transform: uppercase !important; transition: all 0.15s ease !important;
     }
     [data-testid="stDownloadButton"] > button:hover {
-        border-color: var(--accent) !important; color: var(--text-strong) !important; background-color: #14142a !important;
+        border-color: var(--accent) !important; color: var(--text-strong) !important; background-color: var(--hover-bg-2) !important;
     }
 
     /* Executive summary */
     .exec-summary-block {
-        background-color: var(--surface); border: 1px solid var(--border); border-left: 2px solid #4a4a8a;
+        background-color: var(--surface); border: 1px solid var(--border); border-left: 2px solid var(--exec-accent);
         border-radius: 3px; padding: 1.4rem 1.6rem; margin: 1.5rem 0 2rem 0;
     }
     .exec-summary-block .if-eyebrow { margin-bottom: 0.8rem; }
-    .exec-summary-body { font-size: 0.95rem; line-height: 1.8; color: var(--text-soft); font-weight: 300; max-width: 680px; }
+    .exec-summary-body { font-size: 0.95rem; line-height: 1.8; color: var(--text-soft); font-weight: var(--body-weight); max-width: 680px; }
 
     /* Report sections */
     .section-block { margin: 2.5rem 0; padding-bottom: 2.5rem; border-bottom: 1px solid var(--border); }
     .section-header { display: flex; align-items: baseline; gap: 1rem; margin-bottom: 1rem; }
     .section-num { font-family: 'JetBrains Mono', monospace; font-size: 0.72rem; color: var(--dim); min-width: 24px; }
     .section-title { font-size: 1.0rem; font-weight: 500; color: var(--text-strong); text-transform: uppercase; font-family: 'Inter', sans-serif; }
-    .section-body { font-size: 0.92rem; line-height: 1.85; color: var(--text-soft); font-weight: 300; max-width: 700px; padding-left: 1.6rem; }
+    .section-body { font-size: 0.92rem; line-height: 1.85; color: var(--text-soft); font-weight: var(--body-weight); max-width: 700px; padding-left: 1.6rem; }
     .section-body p { margin-bottom: 1rem; }
 
     /* Evidence review */
@@ -309,14 +359,14 @@ st.markdown(
         font-family: 'JetBrains Mono', monospace; font-size: 0.72rem; letter-spacing: 0.14em;
         padding: 0.28rem 0.75rem; border-radius: 2px; text-transform: uppercase; font-weight: 500;
     }
-    .confidence-high { background-color: #0d1f0d; color: #6ac86a; border: 1px solid #1e3a1e; }
-    .confidence-medium { background-color: #1a1a0a; color: #c8c840; border: 1px solid #2e2e10; }
-    .confidence-low { background-color: #1f0d0d; color: #c86060; border: 1px solid #3a1a1a; }
+    .confidence-high { background-color: var(--hi-bg); color: var(--hi-fg); border: 1px solid var(--hi-bd); }
+    .confidence-medium { background-color: var(--md-bg); color: var(--md-fg); border: 1px solid var(--md-bd); }
+    .confidence-low { background-color: var(--lo-bg); color: var(--lo-fg); border: 1px solid var(--lo-bd); }
 
     .verdict-tally { font-family: 'JetBrains Mono', monospace; font-size: 0.72rem; letter-spacing: 0.05em; }
-    .tally-supported { color: #6ab06a; }
-    .tally-unverifiable { color: #b0b040; }
-    .tally-unsupported { color: #b05050; }
+    .tally-supported { color: var(--t-ok); }
+    .tally-unverifiable { color: var(--t-warn); }
+    .tally-unsupported { color: var(--t-bad); }
 
     .claim-card {
         background-color: var(--surface); border: 1px solid var(--border);
@@ -327,11 +377,11 @@ st.markdown(
         font-family: 'JetBrains Mono', monospace; font-size: 0.72rem; letter-spacing: 0.12em;
         padding: 0.18rem 0.55rem; border-radius: 2px; text-transform: uppercase; font-weight: 500;
     }
-    .vl-supported { background-color: #0a180a; color: #5aaa5a; border: 1px solid #1a2e1a; }
-    .vl-unverifiable { background-color: #18180a; color: #aaaa30; border: 1px solid #28280e; }
-    .vl-unsupported { background-color: #180a0a; color: #aa4040; border: 1px solid #2e1010; }
+    .vl-supported { background-color: var(--vs-bg); color: var(--vs-fg); border: 1px solid var(--vs-bd); }
+    .vl-unverifiable { background-color: var(--vu-bg); color: var(--vu-fg); border: 1px solid var(--vu-bd); }
+    .vl-unsupported { background-color: var(--vx-bg); color: var(--vx-fg); border: 1px solid var(--vx-bd); }
 
-    .claim-text { font-size: 0.88rem; color: var(--text-soft); line-height: 1.6; font-weight: 300; margin-bottom: 0.5rem; }
+    .claim-text { font-size: 0.88rem; color: var(--text-soft); line-height: 1.6; font-weight: var(--body-weight); margin-bottom: 0.5rem; }
     .claim-explanation { font-size: 0.8rem; color: var(--muted); line-height: 1.5; font-style: italic; }
 
     /* Sources */
@@ -349,7 +399,7 @@ st.markdown(
     /* Divider */
     .if-rule { border: none; border-top: 1px solid var(--border); margin: 2.5rem 0; }
 
-    .stAlert { background-color: var(--surface) !important; border: 1px solid #2a1a1a !important; color: #cc8888 !important; border-radius: 3px !important; }
+    .stAlert { background-color: var(--surface) !important; border: 1px solid var(--alert-bd) !important; color: var(--alert-fg) !important; border-radius: 3px !important; }
     
     /* Pending pipeline stage: readable, but quieter than done/active */
     .ps-stages { gap: 0.6rem 1.6rem; }
@@ -388,7 +438,7 @@ st.markdown(
 
     /* Evidence consensus bar */
     .lean-bar { display: flex; height: 8px; border-radius: 2px; overflow: hidden; background: var(--border); margin: 0 0 0.9rem 0; }
-    .lean-s { background: #5aaa5a; } .lean-m { background: #aaaa30; } .lean-c { background: #aa4040; }
+    .lean-s { background: var(--bar-ok); } .lean-m { background: var(--bar-warn); } .lean-c { background: var(--bar-bad); }
 
     /* Form button (Ask) matches the other buttons */
     [data-testid="stFormSubmitButton"] > button {
@@ -410,6 +460,68 @@ st.markdown(
     }
     #report-top { scroll-margin-top: 0.5rem; }
     #report-tabs-top { scroll-margin-top: 0; }
+
+    /* Streamlit's own elements follow the chosen mode (Streamlit's base theme is light,
+       set in .streamlit/config.toml, so these rules matter most in dark mode). */
+    [data-testid="stMarkdownContainer"], [data-testid="stText"] { color: var(--text); }
+    [data-testid="stMarkdownContainer"] :is(h1, h2, h3, h4, h5, h6) { color: var(--text-strong); }
+    [data-testid="stMarkdownContainer"] a { color: var(--accent); }
+    [data-testid="stMarkdownContainer"] code { background-color: var(--surface-2); color: var(--text); }
+    [data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] * { color: var(--muted) !important; }
+    [data-testid="stWidgetLabel"], [data-testid="stWidgetLabel"] p,
+    [data-testid="stRadio"] label p, [data-testid="stCheckbox"] label p { color: var(--text-soft) !important; }
+    [data-testid="stSidebar"] [data-testid="stWidgetLabel"] p { color: var(--text) !important; }
+    [data-testid="stTooltipIcon"] svg, [data-testid="stTooltipHoverTarget"] svg { stroke: var(--muted) !important; color: var(--muted); }
+    [data-testid="stTooltipContent"] {
+        background-color: var(--surface-2) !important; color: var(--text) !important;
+        border: 1px solid var(--border-strong) !important;
+    }
+    [data-testid="stSpinner"], [data-testid="stSpinner"] * { color: var(--muted) !important; }
+
+    /* Tabs */
+    /* The selected tab keeps Streamlit's accent colour (red), as in the original design. */
+    [role="tab"] [data-testid="stMarkdownContainer"], [role="tab"] p { color: inherit !important; }
+    [role="tab"]:not([aria-selected="true"]) { color: var(--text-strong) !important; }
+    [data-baseweb="tab-border"] { background-color: var(--border) !important; }
+
+    /* Selectbox value and its drop-down list */
+    [data-testid="stSelectbox"] div[data-baseweb="select"] * { color: var(--text) !important; }
+    [data-testid="stSelectbox"] input { color: var(--text) !important; -webkit-text-fill-color: var(--text) !important; }
+    [data-testid="stSelectboxVirtualDropdown"] {
+        background-color: var(--surface-2) !important; border: 1px solid var(--border-strong) !important;
+    }
+    [data-testid="stSelectboxVirtualDropdown"] [role="option"] { color: var(--text) !important; }
+    [data-testid="stSelectboxVirtualDropdown"] [role="option"]:hover,
+    [data-testid="stSelectboxVirtualDropdown"] [role="option"][aria-selected="true"] { background-color: var(--hover-bg) !important; }
+    [data-testid="stSelectbox"] svg { fill: var(--muted) !important; }
+    [data-baseweb="popover"] ul, [data-baseweb="popover"] [role="listbox"], [data-baseweb="menu"] {
+        background-color: var(--surface-2) !important; border: 1px solid var(--border-strong) !important;
+    }
+    [data-baseweb="popover"] li, [data-baseweb="popover"] [role="option"] { color: var(--text) !important; background-color: transparent; }
+    [data-baseweb="popover"] li:hover, [data-baseweb="popover"] [role="option"]:hover,
+    [data-baseweb="popover"] [aria-selected="true"] { background-color: var(--hover-bg) !important; }
+
+    /* Expanders */
+    [data-testid="stExpander"] details {
+        background-color: var(--surface); border: 1px solid var(--border-strong) !important; border-radius: 4px;
+    }
+    [data-testid="stExpander"] summary, [data-testid="stExpander"] summary p { color: var(--text) !important; }
+    [data-testid="stExpander"] summary:hover p { color: var(--text-strong) !important; }
+    [data-testid="stExpander"] summary svg { fill: var(--muted); color: var(--muted); }
+
+    /* File upload */
+    [data-testid="stFileUploaderDropzone"] {
+        background-color: var(--surface-2) !important; border: 1px dashed var(--border-strong) !important;
+    }
+    [data-testid="stFileUploaderDropzone"] *, [data-testid="stFileUploaderFile"] * { color: var(--muted); }
+    [data-testid="stFileUploaderDropzone"] button {
+        background-color: transparent !important; border: 1px solid var(--accent-border) !important;
+        color: var(--text-soft) !important;
+    }
+
+    /* Messages */
+    .stAlert p, .stAlert li { color: inherit !important; }
+    [data-testid="stSidebarCollapseButton"] svg, [data-testid="stExpandSidebarButton"] svg { color: var(--muted); }
 
     /* Phones */
     @media (max-width: 640px) {
@@ -438,15 +550,31 @@ st.markdown(STUDENT_CSS, unsafe_allow_html=True)
 with st.sidebar:
     st.markdown('<div class="if-wordmark">InsightForge</div>', unsafe_allow_html=True)
     st.markdown('<div class="if-tagline">Research Workspace</div>', unsafe_allow_html=True)
+
+    def _remember_mode():
+        if st.session_state.dark_mode:
+            st.query_params["theme"] = "dark"
+        else:
+            st.query_params.pop("theme", None)
+
+    st.toggle("Dark mode", key="dark_mode", on_change=_remember_mode)
     # ── Library: saved reports, kept apart by the name typed here ──────────
     st.markdown('<div class="if-eyebrow">Library</div>', unsafe_allow_html=True)
     library_name = st.text_input(
         "Library name", key="library_name",
-        placeholder="Your library name", label_visibility="collapsed",
+        placeholder="Library name, e.g. your roll number",
+        help=(
+            "Reports are saved automatically when a research run finishes, but only while a name "
+            "is typed here. They are kept in research_library.db, a file in the InsightForge folder "
+            "on the computer running the app, not online. Type the same name next time to see them "
+            "again; capital letters and spaces do not matter. The name is not a password: anyone "
+            "using this copy of the app who types the same name can open these reports."
+        ),
     )
     if not library.normalise_owner(library_name):
-        st.caption("Type any private name to save your reports and open them again later.")
+        st.caption("Reports are not saved until you type a name. Use the same name next time to find them.")
     else:
+        st.caption(f"New reports are saved automatically to “{library.normalise_owner(library_name)}”.")
         library_search = st.text_input(
             "Search saved reports", key="library_search",
             placeholder="Search saved reports", label_visibility="collapsed",
@@ -572,7 +700,7 @@ with tab2:
         for idx, slide in enumerate(outline.slides):
             bullets_html = "".join(f"<p>• {html.escape(b)}</p>" for b in slide.bullets)
             warn_html = (
-                f'<p style="color:#d9a441;font-size:0.8rem;">⚠ Not found in paper: '
+                f'<p style="color:var(--amber);font-size:0.8rem;">⚠ Not found in paper: '
                 f'{html.escape(", ".join(flags[idx]))}</p>'
                 if idx in flags
                 else ""
@@ -688,17 +816,17 @@ with tab4:
                     unsafe_allow_html=True,
                 )
 
-        matrix_csv = io.StringIO()
-        matrix_writer = csv.writer(matrix_csv)
-        matrix_writer.writerow(["Paper", "File", "Authors / year", "Objective", "Method", "Data", "Key finding", "Limitation"])
-        for row in matrix.rows:
-            matrix_writer.writerow([row.title, row.file_name, row.authors_year, row.objective,
-                                    row.method, row.data, row.key_finding, row.limitation])
         st.download_button(
-            label="Download comparison (CSV)",
-            data=matrix_csv.getvalue().encode("utf-8-sig"),
-            file_name="insightforge_paper_comparison.csv",
-            mime="text/csv",
+            label="Download comparison (Excel)",
+            data=to_xlsx(
+                "Paper comparison",
+                ["Paper", "File", "Authors / year", "Objective", "Method", "Data", "Key finding", "Limitation"],
+                [[row.title, row.file_name, row.authors_year, row.objective,
+                  row.method, row.data, row.key_finding, row.limitation] for row in matrix.rows],
+                widths=[40, 24, 20, 40, 40, 32, 50, 45],
+            ),
+            file_name="insightforge_paper_comparison.xlsx",
+            mime=XLSX_MIME,
         )
 
 with tab3:
@@ -883,7 +1011,7 @@ with tab1:
                 css, dot = "", "○"
             stage_html += f'<div class="ps-stage {css}"><span class="ps-dot">{dot}</span> {label}</div>'
 
-        label_color = "var(--dim)" if active else "#6ab06a"
+        label_color = "var(--dim)" if active else "var(--t-ok)"
         title       = "Research in Progress" if active else "Research Complete"
 
         return f"""
@@ -968,10 +1096,11 @@ with tab1:
             already_saved = job.library_id is not None
             saved_id = job.save(library_name)
             st.session_state["result"] = {**job.state, "library_id": saved_id}
+            if saved_id:
+                st.session_state["saved_toast"] = True
             if saved_id and not already_saved:
                 st.rerun()  # so the new report shows in the sidebar library
-            if library.normalise_owner(library_name) and not saved_id:
-                st.warning("The report is shown below but could not be saved to your library.")
+            # A report that could not be saved is flagged next to the report itself.
 
         elif job and job.status == research_jobs.FAILED and not st.session_state.get("result"):
             if "run_error" not in st.session_state:
@@ -1014,6 +1143,27 @@ with tab1:
                 render_pipeline_status({key for key, _ in PIPELINE_STAGES}),
                 unsafe_allow_html=True,
             )
+
+        # A finished run that is not in the library yet: save it once a name is typed,
+        # otherwise say plainly that it will be lost when the page closes.
+        if final_state.get("library_id") is None:
+            if library.normalise_owner(library_name):
+                saved_id = library.save_session(
+                    library_name, final_state.get("query") or plan.topic,
+                    plan, document, final_state["report"],
+                )
+                if saved_id:
+                    st.session_state["result"] = {**final_state, "library_id": saved_id}
+                    st.session_state["saved_toast"] = True
+                    st.rerun()  # so the report shows in the sidebar library
+                st.warning("The report is shown below but could not be saved to your library.")
+            else:
+                st.info(
+                    "This report is not saved. Type a library name in the sidebar to keep it; "
+                    "otherwise it is lost when this page is closed."
+                )
+        if st.session_state.pop("saved_toast", False):
+            st.toast(f"Saved to your library “{library.normalise_owner(library_name)}”.")
 
         resumed_area = st.container()
         if st.session_state.get("resumed_note"):
@@ -1365,18 +1515,20 @@ with tab1:
                     "Design, sample, finding and limitation were read from each abstract by the model. "
                     "The level is a rule of thumb from the study type only, not a quality review."
                 )
-                csv_buffer = io.StringIO()
-                writer = csv.writer(csv_buffer)
-                writer.writerow(["Title", "Authors", "Year", "Venue", "Study design", "Evidence level", "Sample size", "Key finding", "Limitation", "URL"])
-                for paper in extracted:
-                    writer.writerow([paper.title, "; ".join(paper.authors), paper.year or "", paper.venue or "",
-                                     paper.study_design, paper.evidence_level, paper.sample_size,
-                                     paper.key_finding, paper.limitation, paper.url])
                 st.download_button(
-                    label="Download table (CSV)",
-                    data=csv_buffer.getvalue().encode("utf-8-sig"),
-                    file_name="insightforge_paper_table.csv",
-                    mime="text/csv",
+                    label="Download table (Excel)",
+                    data=to_xlsx(
+                        "Paper table",
+                        ["Title", "Authors", "Year", "Venue", "Study design", "Evidence level",
+                         "Sample size", "Key finding", "Limitation", "URL"],
+                        [[paper.title, "; ".join(paper.authors), paper.year or "", paper.venue or "",
+                          paper.study_design, paper.evidence_level, paper.sample_size,
+                          paper.key_finding, paper.limitation, paper.url] for paper in extracted],
+                        widths=[45, 30, 8, 25, 22, 14, 18, 50, 45, 40],
+                        link_column="URL",
+                    ),
+                    file_name="insightforge_paper_table.xlsx",
+                    mime=XLSX_MIME,
                 )
 
         # ── Sources ────────────────────────────────────────────────────────────
@@ -1406,10 +1558,10 @@ with tab1:
 
             file_stem = "insightforge_" + (re.sub(r"[^A-Za-z0-9]+", "_", plan.topic)[:40].strip("_") or "report")
             st.download_button(
-                label="Download references (BibTeX)",
-                data=export_bibtex(document, accessed_on).encode("utf-8"),
-                file_name=f"{file_stem}.bib",
-                mime="text/plain",
+                label="Download references (Word, APA style)",
+                data=export_references_docx(document, plan.topic, accessed_on),
+                file_name=f"{file_stem}_references.docx",
+                mime=DOCX_MIME,
             )
 
             retracted = {str(s.url): s for section in document.sections for s in section.retracted}
@@ -1480,7 +1632,7 @@ with tab1:
                 unsafe_allow_html=True,
             )
             try:
-                graph_html = generate_knowledge_graph_html(document, classify=classify_source)
+                graph_html = generate_knowledge_graph_html(document, classify=classify_source, dark=DARK)
                 # st.iframe replaces components.html in newer Streamlit versions.
                 if hasattr(st, "iframe"):
                     st.iframe(graph_html, height=600)

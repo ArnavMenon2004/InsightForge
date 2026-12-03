@@ -34,3 +34,6 @@ research_library.db
 # Project paperwork and evaluation (kept on this computer only)
 docs/
 evaluation/
+
+# Local Claude Code preview settings
+.claude/
